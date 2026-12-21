@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Five Houses, One Year of Weather</title>
+<meta name="claude:search" content="A Research Desk simulation: the same house five times with different surroundings - open lot, one tree, deep eaves and awnings, several trees, tall neighbours - solved for a real year of sun and rain. Interactive 3D with the true solar path for 47.5 degrees north, showing sunlight, driving rain, time of wetness, mould index and moss colonisation rate on every surface.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:wght@400;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#0d1416);--ink:light-dark(#14161a,#e8eceb);
+  --mute:light-dark(#414a50,#b4c0c1);--rule:light-dark(#c9d0d2,#33444a);
+  --card:light-dark(#e8eeee,#17242a);--panel:light-dark(#f4f7f7,#111c21);
+  --teal:light-dark(#17703a,#74d493);--lo:light-dark(#157a34,#6fd88d);
+  --md:light-dark(#a56a00,#f2c94c);--hi:light-dark(#d9480f,#ffa94d);
+  --top:light-dark(#b3261e,#f07a66);--sky:light-dark(#dbe9f0,#0a1418)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:720px;margin:0 auto;padding:18px 16px 56px}
+.tag{font:600 13px Inter,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--teal)}
+h1{font:400 clamp(30px,7.5vw,46px)/1.08 "Libre Caslon Text",Georgia,serif;margin:6px 0 10px;text-wrap:balance}
+.standfirst{font-size:18px;color:var(--mute);margin:0 0 20px}
+h2{font:400 clamp(21px,4.6vw,27px)/1.2 "Libre Caslon Text",Georgia,serif;margin:30px 0 8px}
+p{margin:0 0 14px}
+.an{background:var(--card);border-radius:16px;padding:12px;margin:14px 0}
+#stage{width:100%;aspect-ratio:16/10;border-radius:11px;overflow:hidden;background:var(--sky);display:block;position:relative}
+#stage canvas{display:block;width:100%;height:100%}
+#hint{position:absolute;left:10px;bottom:8px;font-size:11px;color:var(--mute);pointer-events:none}
+.scen{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:10px}
+@media (max-width:560px){.scen{grid-template-columns:repeat(3,1fr)}}
+button{font:600 12.5px/1.2 Inter,sans-serif;min-height:46px;padding:5px 7px;border-radius:11px;
+  border:2px solid var(--c,var(--rule));background:var(--bg);color:var(--ink);cursor:pointer;
+  display:flex;align-items:center;gap:6px;text-align:left}
+button b{flex:none;width:21px;height:21px;border-radius:50%;background:var(--c,var(--rule));
+  color:var(--bg);font-size:12px;line-height:21px;text-align:center}
+button[aria-pressed=true]{background:var(--c,var(--rule));color:var(--bg)}
+button[aria-pressed=true] b{background:var(--bg);color:var(--ink)}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.row2{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
+.pill{min-height:38px;border-radius:999px;padding:0 13px;display:inline-flex}
+#q{font:700 clamp(15px,3.8vw,18px)/1.35 Inter,sans-serif;margin:10px 0 4px;min-height:2.7em}
+.n{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+@media (max-width:560px){.n{grid-template-columns:repeat(2,1fr)}}
+.n div{background:var(--panel);border-radius:12px;padding:11px 8px;text-align:center;font-size:12.5px;color:var(--mute)}
+.n b{display:block;font:400 clamp(21px,5.4vw,29px)/1.1 "Libre Caslon Text",Georgia,serif;color:var(--ink)}
+.n .d{font-size:12px;font-weight:600}
+.up{color:var(--top)}.down{color:var(--teal)}
+table{width:100%;border-collapse:collapse;font-size:14px;margin:12px 0 6px}
+th,td{text-align:right;padding:7px 6px;border-bottom:1px solid var(--rule)}
+th:first-child,td:first-child{text-align:left}
+th{font:600 12px Inter,sans-serif;text-transform:uppercase;letter-spacing:.04em;color:var(--mute)}
+tbody tr:hover{background:var(--panel)}
+.cap{font-size:13px;color:var(--mute);margin:8px 0 0}
+.key{display:flex;flex-wrap:wrap;gap:10px;font-size:12.5px;color:var(--mute);margin-top:8px}
+.key i{width:11px;height:11px;border-radius:3px;display:inline-block;vertical-align:-1px;margin-right:4px}
+blockquote{margin:16px 0;padding:12px 16px;border-left:3px solid var(--teal);background:var(--panel);
+  border-radius:0 10px 10px 0;font-size:16px}
+code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--panel);padding:1px 5px;border-radius:4px}
+.foot{font-size:13px;color:var(--mute);border-top:1px solid var(--rule);margin-top:30px;padding-top:14px}
+.foot a{color:var(--teal)}
+</style>
+</head><body>
+<main>
+<div class="tag">Research Desk · Simulation</div>
+<h1>Five houses, one year of weather.</h1>
+<p class="standfirst">The same house five times. Only what stands around it changes.
+We solved every surface for a real year of sun and rain — and the thing that
+mattered most was not the tree.</p>
+
+<div class="an">
+  <div id="stage"><div id="hint">drag to orbit · scroll to zoom</div></div>
+  <p id="q"></p>
+  <div class="scen" id="sb" role="group" aria-label="Scenario"></div>
+  <div class="row2">
+    <button type="button" class="pill" id="season">☀ June</button>
+    <button type="button" class="pill" id="play">⏸ Pause</button>
+    <button type="button" class="pill" id="rain">🌧 Rain on</button>
+    <button type="button" class="pill" id="layer">Colour: wetness</button>
+  </div>
+  <div class="key" id="key"></div>
+  <div class="n" id="nums"></div>
+</div>
+
+<h2>What changed, and what didn't</h2>
+<p>Each row is the whole building envelope, area-weighted, against the open lot.
+Sunlight swings by a quarter across the five. Wetness moves by at most a tenth,
+and only once in the useful direction — when the building shelters itself.</p>
+<table id="tbl"><thead><tr><th>Scenario</th><th>Sun</th><th>Wet</th>
+<th>Mould</th><th>Moss</th></tr></thead><tbody></tbody></table>
+<p class="cap">Sun in kWh/m²/yr, wetness in hours/yr, mould is the peak VTT index
+(0–6), moss is net colonisation rate per year. Deltas against scenario A.</p>
+
+<blockquote><b>Deep eaves did far more for wetness than anything planted.</b>
+A 0.9&nbsp;m overhang and three awnings cut 229 hours a year off the envelope —
+10% — for 4% of the sunlight. The single tree cut 38 hours, six times less,
+and cost 7% of the sun to do it. More trees and taller neighbours made the
+house wetter rather than drier, at 20% and 26% of the annual sunlight.</blockquote>
+
+<h2>The thing none of them changed</h2>
+<p>The house has one roof, split by a ridge running east–west: one slope faces
+due north, one due south. Across all five scenarios that gap stayed almost
+exactly the same.</p>
+<table id="gap"><thead><tr><th>Scenario</th><th>South ÷ north sun</th>
+<th>North − south wet</th><th>Moss ratio</th></tr></thead><tbody></tbody></table>
+<p class="cap">The surroundings changed total sunlight by up to 26%. The gap
+between the two slopes moved by 8%.</p>
+
+<blockquote>You can plant a tree, fell it, or build a block of flats next door.
+The north slope still spends about <b>530 more hours a year wet</b> than the
+south slope of the same roof. <b>Which way a roof faces is a bigger lever than
+anything standing near it.</b></blockquote>
+
+<div class="foot">
+<p><b>How this was computed.</b> Each surface is cut into 0.35 m patches. Sunlight
+is the Perez all-weather sky over 145 Tregenza patches with the direct beam
+ray-traced per patch against the house, the trees and the neighbours; trees carry
+a monthly transmittance by species. Rain is free-fall plus the ISO 15927-3
+wind-driven term generalised to any tilt. Wetness is an hourly surface water
+balance with Penman drying. Mould is the VTT model of Hukka &amp; Viitanen (1999)
+as updated by Ojanen et al. (2010), stepped hourly on surface temperature and
+surface humidity. Moss is a carbon balance over the hours the surface is actually
+hydrated — mosses are poikilohydric and fix nothing while dry.</p>
+<p><b>What is not settled.</b> The mould model is published and calibrated. The moss
+model is not: the physiology is standard but the scale constant that turns
+accumulated carbon into "established cover" has no field anchor, so read the
+<i>ratios</i> between surfaces, not the absolute years. One real weather year, one
+latitude, one house shape.</p>
+<p>Code and data: <code>irradiance/engine/v3/run_scenarios.py</code> ·
+<code>engine/results/scenarios/</code></p>
+</div>
+</main>
+
+<script type="importmap">{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+const DATA_URL = '../engine/results/scenarios/scenario_scene.json';
+const COL = ['var(--top)','var(--hi)','var(--teal)','var(--md)','var(--lo)'];
+
+// Colour ramps for the surface layers. Wetness runs green (dries) to red
+// (stays wet); sun runs dark to bright; moss and mould run clean to bad.
+const RAMPS = {
+  wet:  {label:'wetness', unit:'h/yr', lo:1800, hi:3700,
+         stops:['#1a9850','#91cf60','#fee08b','#fc8d59','#d73027'],
+         note:'red = stays wet'},
+  sun:  {label:'sunlight', unit:'kWh/m²/yr', lo:300, hi:1600,
+         stops:['#2b1a3d','#6a2c70','#c0392b','#f39c12','#f9e79f'],
+         note:'bright = most sun'},
+  moss: {label:'moss rate', unit:'/yr', lo:150, hi:520,
+         stops:['#f7fcf5','#c7e9c0','#74c476','#31a354','#006d2c'],
+         note:'dark green = colonises fastest'},
+  mould:{label:'mould (VTT)', unit:'peak index', lo:2.0, hi:4.5,
+         stops:['#f7f4f9','#d4b9da','#df65b0','#ce1256','#67001f'],
+         note:'0–6; 3 = visible growth'},
+};
+let layer = 'wet';
+
+let DOC = null, scenes = [], cur = 0, season = 'jun', playing = true, rainOn = true;
+let renderer, scene, camera, controls, sunLight, hemi, sunBall, rainPts, group;
+let tClock = 0;
+
+/* ---------- geometry ---------- */
+// ENU (x east, y north, z up) -> three (x east, y up, z south)
+const P = (x, y, z) => new THREE.Vector3(x, z, -y);
+
+function mat(hex, opts = {}) {
+  return new THREE.MeshStandardMaterial(
+    {color:new THREE.Color(hex), roughness:0.9, metalness:0, ...opts});
+}
+
+function rampColour(key, v) {
+  const R = RAMPS[key];
+  const t = Math.max(0, Math.min(1, (v - R.lo) / (R.hi - R.lo))) * (R.stops.length - 1);
+  const i = Math.min(Math.floor(t), R.stops.length - 2);
+  const a = new THREE.Color(R.stops[i]), b = new THREE.Color(R.stops[i + 1]);
+  return a.lerp(b, t - i);
+}
+
+function surfaceValue(sc, name) {
+  const s = sc.surfaces.find(q => q.name === name);
+  if (!s) return null;
+  return layer === 'wet' ? s.wet : layer === 'sun' ? s.sun
+       : layer === 'moss' ? s.moss : s.mould;
+}
+
+/* A gable box built from the same numbers the solver used, so the picture and
+   the table describe one object. Walls and the two roof planes are separate
+   meshes because each carries its own solved value. */
+function buildHouse(sc) {
+  const b = sc.building, g = new THREE.Group();
+  const L = b.length / 2, W = b.width / 2, eh = b.eave, rh = b.ridge;
+  const az = THREE.MathUtils.degToRad(b.ridge_azimuth - 90); // ridge runs E-W at 90
+
+  const tint = (name, fallback) => {
+    const v = surfaceValue(sc, name);
+    return v === null ? new THREE.Color(fallback) : rampColour(layer, v);
+  };
+
+  // four walls, as two pairs
+  const wallGeo = (w, h) => new THREE.PlaneGeometry(w, h);
+  const addWall = (name, w, h, pos, rotY) => {
+    const m = new THREE.Mesh(wallGeo(w, h), mat(0xffffff, {side:THREE.DoubleSide}));
+    m.material.color = tint(name, '#d8d2c6');
+    m.position.copy(pos); m.rotation.y = rotY;
+    m.castShadow = m.receiveShadow = true; g.add(m);
+  };
+  addWall('house_wall0', b.length, eh, P(0, -W, eh / 2), 0);          // south
+  addWall('house_wall2', b.length, eh, P(0,  W, eh / 2), Math.PI);    // north
+  addWall('house_wall1', b.width,  eh, P(L, 0, eh / 2), Math.PI / 2); // east
+  addWall('house_wall3', b.width,  eh, P(-L, 0, eh / 2), -Math.PI / 2);
+
+  // The two roof planes, built from the dimensions the SOLVER used, not from
+  // the wall line. The eave overhang extends the run horizontally and the
+  // ridge stays put, so a deeper eave is a shallower pitch: 38.3 degrees at
+  // 0.3 m, 34.8 at 0.9. Scenario C is entirely about that overhang, so the
+  // drawing has to carry it or the picture contradicts the table.
+  const ed = b.eave_depth;
+  const run = W + ed;                        // eave tip to ridge, horizontal
+  const slope = Math.hypot(run, rh - eh);
+  const pitch = Math.atan2(rh - eh, run);
+  const addRoof = (name, sign, fallback) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(b.length + 2 * ed, slope),
+                             mat(0xffffff, {side:THREE.DoubleSide}));
+    m.material.color = tint(name, fallback);
+    m.position.copy(P(0, sign * run / 2, (eh + rh) / 2));
+    // PlaneGeometry's normal is +z; rotating by t about x gives (0,-sin t,cos t).
+    // The north plane must end up facing north and up, the south plane south
+    // and up -- these two were swapped in an earlier draft, which painted each
+    // slope with the other one's colour.
+    m.rotation.x = sign > 0 ? -(Math.PI / 2 + pitch) : -(Math.PI / 2 - pitch);
+    m.castShadow = m.receiveShadow = true; g.add(m);
+  };
+  addRoof('house_roofB', 1, '#8d6e63');     // north-facing
+  addRoof('house_roofA', -1, '#8d6e63');    // south-facing
+
+  // gable triangles, each facing out along the ridge
+  for (const sx of [-1, 1]) {
+    const sh = new THREE.Shape();
+    sh.moveTo(-W, 0); sh.lineTo(W, 0); sh.lineTo(0, rh - eh); sh.closePath();
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(sh),
+                             mat(0xffffff, {side:THREE.DoubleSide}));
+    m.material.color = tint(sx > 0 ? 'house_gableC' : 'house_gableD', '#d8d2c6');
+    m.position.copy(P(sx * L, 0, eh));
+    m.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
+    m.castShadow = m.receiveShadow = true; g.add(m);
+  }
+
+  // awnings: small slabs standing off the wall they shade
+  for (const a of sc.awnings || []) {
+    const t = new THREE.Mesh(new THREE.BoxGeometry(a.width, 0.08, a.depth),
+                             mat('#6d4c41'));
+    const r = THREE.MathUtils.degToRad(a.azimuth);
+    t.position.copy(P(a.anchor[0] + Math.sin(r) * a.depth / 2,
+                      a.anchor[1] + Math.cos(r) * a.depth / 2,
+                      a.anchor[2]));
+    t.rotation.y = -r;
+    t.castShadow = true; g.add(t);
+  }
+  g.rotation.y = az;
+  return g;
+}
+
+function buildTree(t) {
+  const g = new THREE.Group();
+  const conifer = t.profile === 'evergreen';
+  const crownH = t.h * 0.65, base = t.h * 0.35;
+  const crown = conifer
+    ? new THREE.Mesh(new THREE.ConeGeometry(t.r, crownH, 14), mat('#2c5e34'))
+    : new THREE.Mesh(new THREE.SphereGeometry(t.r, 16, 12), mat('#5d8f42'));
+  crown.position.y = base + crownH / 2;
+  crown.scale.y = conifer ? 1 : crownH / (2 * t.r);
+  crown.castShadow = true; g.add(crown);
+  const tr = new THREE.Mesh(
+    new THREE.CylinderGeometry(t.r * 0.09, t.r * 0.13, base + 0.4, 8), mat('#4a3a2c'));
+  tr.position.y = (base + 0.4) / 2; tr.castShadow = true; g.add(tr);
+  g.position.copy(P(t.x, t.y, 0));
+  return g;
+}
+
+function buildNeighbour(n) {
+  const xs = n.footprint.map(p => p[0]), ys = n.footprint.map(p => p[1]);
+  const w = Math.max(...xs) - Math.min(...xs), d = Math.max(...ys) - Math.min(...ys);
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, n.h, d), mat('#9aa0a6'));
+  m.position.copy(P((Math.max(...xs) + Math.min(...xs)) / 2,
+                    (Math.max(...ys) + Math.min(...ys)) / 2, n.h / 2));
+  m.castShadow = m.receiveShadow = true;
+  return m;
+}
+
+function buildScene(i) {
+  if (group) scene.remove(group);
+  group = new THREE.Group();
+  const sc = scenes[i];
+  group.add(buildHouse(sc));
+  for (const t of sc.trees || []) group.add(buildTree(t));
+  for (const n of sc.neighbours || []) group.add(buildNeighbour(n));
+  scene.add(group);
+}
+
+/* ---------- rain ---------- */
+function makeRain() {
+  const N = 1400, pos = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    pos[i*3] = (Math.random() - 0.5) * 60;
+    pos[i*3+1] = Math.random() * 26;
+    pos[i*3+2] = (Math.random() - 0.5) * 60;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  return new THREE.Points(geo, new THREE.PointsMaterial(
+    {color:0x9fc5e8, size:0.13, transparent:true, opacity:0.55}));
+}
+
+function stepRain(dt) {
+  if (!rainPts) return;
+  rainPts.visible = rainOn;
+  if (!rainOn) return;
+  const p = rainPts.geometry.attributes.position, a = p.array;
+  // driving rain: falls fast, blown south-east, which is the prevailing
+  // storm direction in the record this was solved against
+  for (let i = 0; i < a.length; i += 3) {
+    a[i+1] -= dt * 17;
+    a[i]   += dt * 3.0;
+    a[i+2] += dt * 1.6;
+    if (a[i+1] < 0) {
+      a[i+1] = 26;
+      a[i]   = (Math.random() - 0.5) * 60;
+      a[i+2] = (Math.random() - 0.5) * 60;
+    }
+  }
+  p.needsUpdate = true;
+}
+
+/* ---------- sun ---------- */
+function sunAt(frac) {
+  const path = DOC.sun_paths[season];
+  const n = path.el.length;
+  const i = Math.min(n - 1, Math.max(0, Math.floor(frac * n)));
+  const az = THREE.MathUtils.degToRad(path.az[i]);
+  const el = THREE.MathUtils.degToRad(path.el[i]);
+  const R = 60;
+  // ENU: x = cos(el) sin(az) east, y = cos(el) cos(az) north, z = sin(el) up
+  return {v:P(R * Math.cos(el) * Math.sin(az), R * Math.cos(el) * Math.cos(az),
+              R * Math.sin(el)),
+          el:path.el[i], hour:path.hour[i]};
+}
+
+/* ---------- panels ---------- */
+function paintKey() {
+  const R = RAMPS[layer];
+  document.getElementById('key').innerHTML =
+    R.stops.map((c, i) => `<span><i style="background:${c}"></i>${
+      i === 0 ? R.lo : i === R.stops.length - 1 ? R.hi + '+' : ''}</span>`).join('')
+    + `<span>${R.label} (${R.unit}) — ${R.note}</span>`;
+}
+
+function fmt(x, d = 0) { return x.toLocaleString(undefined, {maximumFractionDigits:d}); }
+
+function paintNums() {
+  const sc = scenes[cur], A = scenes[0];
+  const wavg = (s, k) => {
+    const a = s.surfaces.reduce((t, x) => t + x.area, 0);
+    return s.surfaces.reduce((t, x) => t + x[k] * x.area, 0) / a;
+  };
+  const cells = [
+    ['sun', 'kWh/m²/yr', 0, false],
+    ['wet', 'hours/yr wet', 0, true],
+    ['mould', 'peak mould index', 2, true],
+    ['moss', 'moss rate /yr', 0, true],
+  ];
+  document.getElementById('nums').innerHTML = cells.map(([k, lbl, d, badUp]) => {
+    const v = wavg(sc, k), v0 = wavg(A, k), dd = v - v0;
+    const cls = cur === 0 ? '' : (dd > 0) === badUp ? 'up' : 'down';
+    const delta = cur === 0 ? 'baseline'
+      : `${dd > 0 ? '+' : '−'}${fmt(Math.abs(dd), d)} vs open lot`;
+    return `<div><b>${fmt(v, d)}</b>${lbl}<div class="d ${cls}">${delta}</div></div>`;
+  }).join('');
+}
+
+function paintTables() {
+  const wavg = (s, k) => {
+    const a = s.surfaces.reduce((t, x) => t + x.area, 0);
+    return s.surfaces.reduce((t, x) => t + x[k] * x.area, 0) / a;
+  };
+  const A = scenes[0];
+  document.querySelector('#tbl tbody').innerHTML = scenes.map((s, i) => {
+    const d = k => i === 0 ? '—' : (() => {
+      const v = wavg(s, k) - wavg(A, k);
+      const dp = k === 'mould' ? 2 : 0;
+      return `${v > 0 ? '+' : '−'}${fmt(Math.abs(v), dp)}`;
+    })();
+    return `<tr><td>${s.name}</td><td>${fmt(wavg(s, 'sun'))} <small>${d('sun')}</small></td>
+      <td>${fmt(wavg(s, 'wet'))} <small>${d('wet')}</small></td>
+      <td>${fmt(wavg(s, 'mould'), 2)} <small>${d('mould')}</small></td>
+      <td>${fmt(wavg(s, 'moss'))} <small>${d('moss')}</small></td></tr>`;
+  }).join('');
+
+  document.querySelector('#gap tbody').innerHTML = scenes.map(s => {
+    const N = s.surfaces.find(x => x.name === 'house_roofB');
+    const S = s.surfaces.find(x => x.name === 'house_roofA');
+    return `<tr><td>${s.name}</td><td>${(S.sun / N.sun).toFixed(2)}×</td>
+      <td>${fmt(N.wet - S.wet)} h</td><td>${(N.moss / S.moss).toFixed(2)}×</td></tr>`;
+  }).join('');
+}
+
+function select(i) {
+  cur = i;
+  for (const b of document.getElementById('sb').children)
+    b.setAttribute('aria-pressed', +b.dataset.i === i);
+  document.getElementById('q').textContent = scenes[i].question;
+  document.getElementById('q').style.color = COL[i];
+  buildScene(i); paintNums();
+}
+
+/* ---------- boot ---------- */
+async function boot() {
+  DOC = await (await fetch(DATA_URL)).json();
+  scenes = DOC.scenarios;
+
+  const stage = document.getElementById('stage');
+  renderer = new THREE.WebGLRenderer({antialias:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  stage.appendChild(renderer.domElement);
+
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(42, 16 / 10, 0.5, 500);
+  camera.position.set(26, 17, 30);
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true; controls.dampingFactor = .08;
+  controls.maxPolarAngle = Math.PI * 0.48;
+  controls.minDistance = 10; controls.maxDistance = 90;
+  controls.target.set(0, 3, 0);
+
+  hemi = new THREE.HemisphereLight(0xcfe3f2, 0x4a4a3f, 1.0);
+  scene.add(hemi);
+  sunLight = new THREE.DirectionalLight(0xfff0d8, 2.2);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(1024, 1024);
+  sunLight.shadow.camera.left = -34; sunLight.shadow.camera.right = 34;
+  sunLight.shadow.camera.top = 34; sunLight.shadow.camera.bottom = -34;
+  sunLight.shadow.camera.far = 160; sunLight.shadow.bias = -0.0012;
+  scene.add(sunLight, sunLight.target);
+
+  sunBall = new THREE.Mesh(new THREE.SphereGeometry(1.4, 16, 12),
+                           new THREE.MeshBasicMaterial({color:0xffd166}));
+  scene.add(sunBall);
+
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(48, 56),
+                                mat('#7e8c5c', {roughness:1}));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
+  scene.add(ground);
+
+  // a north marker, because every claim on this page is about orientation
+  const nm = new THREE.Mesh(new THREE.ConeGeometry(0.9, 2.4, 4),
+                            new THREE.MeshBasicMaterial({color:0xb3261e}));
+  nm.position.copy(P(0, 20, 1.2)); scene.add(nm);
+
+  rainPts = makeRain(); scene.add(rainPts);
+
+  document.getElementById('sb').innerHTML = scenes.map((s, i) =>
+    `<button type="button" data-i="${i}" aria-pressed="${i === 0}"
+      style="--c:${COL[i]}"><b>${s.key}</b>${s.name.split(' - ')[1]}</button>`).join('');
+  document.getElementById('sb').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (b) select(+b.dataset.i);
+  });
+  document.getElementById('season').onclick = e => {
+    season = season === 'jun' ? 'mar' : season === 'mar' ? 'dec' : 'jun';
+    e.target.textContent = season === 'jun' ? '☀ June'
+                         : season === 'mar' ? '◐ March' : '❄ December';
+  };
+  document.getElementById('play').onclick = e => {
+    playing = !playing; e.target.textContent = playing ? '⏸ Pause' : '▶ Play';
+  };
+  document.getElementById('rain').onclick = e => {
+    rainOn = !rainOn; e.target.textContent = rainOn ? '🌧 Rain on' : '🌧 Rain off';
+  };
+  document.getElementById('layer').onclick = e => {
+    const ks = Object.keys(RAMPS);
+    layer = ks[(ks.indexOf(layer) + 1) % ks.length];
+    e.target.textContent = 'Colour: ' + RAMPS[layer].label;
+    paintKey(); buildScene(cur);
+  };
+
+  paintKey(); paintTables(); select(0); resize();
+  addEventListener('resize', resize);
+  renderer.setAnimationLoop(tick);
+}
+
+function resize() {
+  const s = document.getElementById('stage');
+  renderer.setSize(s.clientWidth, s.clientHeight, false);
+  camera.aspect = s.clientWidth / Math.max(s.clientHeight, 1);
+  camera.updateProjectionMatrix();
+}
+
+let last = performance.now();
+function tick(now) {
+  const dt = Math.min((now - last) / 1000, 0.06); last = now;
+  if (playing) tClock = (tClock + dt * 0.055) % 1;
+  const s = sunAt(tClock);
+  sunLight.position.copy(s.v);
+  sunBall.position.copy(s.v);
+  const day = Math.max(0, Math.min(1, s.el / 25));
+  sunLight.intensity = 2.3 * day;
+  hemi.intensity = 0.35 + 0.75 * day;
+  sunBall.visible = s.el > -1;
+  scene.background = new THREE.Color().lerpColors(
+    new THREE.Color('#0a1016'), new THREE.Color('#cfe2ef'), day);
+  stepRain(dt);
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+boot().catch(e => {
+  document.getElementById('stage').innerHTML =
+    `<div style="padding:24px;font-size:14px;color:#888">Could not load the
+     simulation data.<br><code>${DATA_URL}</code><br>${e}</div>`;
+});
+</script>
+</body></html>

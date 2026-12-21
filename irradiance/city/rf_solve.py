@@ -86,6 +86,8 @@ def main() -> int:
     ap.add_argument("--buildings", default="all",
                     help="'all', a count like '60', or comma-separated ids")
     ap.add_argument("--roofs-only", action="store_true")
+    ap.add_argument("--no-biology", action="store_true",
+                    help="skip the mould and moss models (much faster)")
     ap.add_argument("--year", type=int, default=2023)
     ap.add_argument("--tag", default="R1")
     a = ap.parse_args()
@@ -161,7 +163,8 @@ def main() -> int:
             r = solve_surface(s, wx, occ, ground_mesh=None, keep_hourly=True)
             mo = moisture.time_of_wetness(r["rain_hourly"], r["poa_hourly"],
                                           wx.temp_air, wx.rel_humidity,
-                                          wx.wind_speed, r["svf"])
+                                          wx.wind_speed, r["svf"],
+                                          biology=not a.no_biology)
             row = summarise(r, mo)
             row.update(bid=b, address=str(meta.get("address", "")).strip(),
                        lod=meta.get("lod"), year_built=meta.get("year_built"))
@@ -172,7 +175,10 @@ def main() -> int:
                 "x": xyz[:, 0], "y": xyz[:, 1], "z": xyz[:, 2],
                 "kwh_m2": r["kwh_patch"], "wdr_l_m2": r["wdr_patch"],
                 "hours_wet": mo["hours_wet"], "svf": r["svf"],
-                "patch_area": r["patch_area"]}))
+                "patch_area": r["patch_area"],
+                **({} if a.no_biology else {
+                    "mould_peak": mo["mould_peak"],
+                    "moss_carbon_yr": mo["moss_carbon_yr"]})}))
             del r, mo
         done += 1
         if done % 25 == 0 or bi == len(bids) - 1:

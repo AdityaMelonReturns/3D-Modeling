@@ -278,4 +278,14 @@ def summarise(r, moist=None) -> dict:
             longest_wet_spell_h=int(moist["longest_wet_spell"].max()),
             wet_events=round(float(np.average(moist["n_wet_events"], weights=w))),
         )
+        # biology fields only exist when time_of_wetness ran with biology=True
+        if "mould_peak" in moist:
+            row.update(
+                mould_peak=round(float(np.average(moist["mould_peak"], weights=w)), 2),
+                mould_max=round(float(moist["mould_peak"].max()), 2),
+                moss_carbon_yr=round(float(np.average(moist["moss_carbon_yr"], weights=w))),
+                moss_years_est=round(float(np.median(moist["moss_years_est"])), 1),
+                surface_rh_mean=round(float(np.average(moist["surface_rh_mean"], weights=w)), 1),
+                overcool_h=round(float(np.average(moist["overcool_h"], weights=w))),
+            )
     return row

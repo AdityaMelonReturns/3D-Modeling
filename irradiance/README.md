@@ -57,14 +57,63 @@ per address and `R1_derived.csv` one row per roof plane with every index below.
 Pictures and tables: `docs/results/house/` (overview, photo scan, photos used, per-surface table).
 
 ```
-envelope:  sun 796 kWh/m²/yr · rain 658 l/m²/yr · wet 2,033 h/yr
+envelope:  sun 804 kWh/m²/yr · rain 658 l/m²/yr · wet 2,086 h/yr
 ```
 
 The result that shows the model working: House 1's **two roof slopes catch
 almost the same rain** — 1,025 and 1,247 l/m²/yr — but the north slope is wet
-**3,277 hours a year** against the south slope's **2,656**. Same water in; the
-south slope gets 2.6× the sun and dries. A damp *index* ranks these the wrong
+**3,274 hours a year** against the south slope's **2,738**. Same water in; the
+south slope gets 2.1× the sun and dries. A damp *index* ranks these the wrong
 way round, because more rain lands on the south slope.
+
+The biological models follow the wetness, not the rain:
+
+| | North slope | South slope |
+|---|---|---|
+| rain caught | 1,025 l/m²/yr | **1,247** l/m²/yr |
+| hours wet | **3,274** | 2,738 |
+| sun | 659 kWh/m²/yr | **1,398** |
+| mould index, peak | **4.04** | 3.70 |
+| moss, net carbon/yr | **404** | 326 |
+
+> These numbers were regenerated with Open-Meteo 2023 irradiance, not the
+> PVGIS TMY the earlier figures used — PVGIS is unreachable from this network.
+> Rain is unchanged at 658 l/m²/yr because its source did not change; annual
+> sun moved 796 → 804 kWh/m²/yr. See [Weather](docs/PHYSICS.md#8-weather).
+
+### Five houses — the same house, five surroundings
+
+One building, one site, one weather year; only what stands around it changes.
+`engine/v3/run_scenarios.py`, written up at
+`research_desk/sun-rain-five-houses.html`.
+
+| | Sun kWh/m²/yr | Wet h/yr | Mould | Moss/yr |
+|---|---|---|---|---|
+| A open lot *(control)* | 925 | 2,253 | 3.5 | 293 |
+| B one conifer, 7 m off the SW corner | 858 (−7%) | 2,215 (−2%) | 3.4 | 282 |
+| C 0.9 m eaves + three awnings | 885 (−4%) | **2,024 (−10%)** | 3.3 | 268 |
+| D five trees | 741 (−20%) | 2,270 (+1%) | 3.5 | 290 |
+| E two 10.5 m blocks, 6 m clear | **682 (−26%)** | **2,352 (+4%)** | 3.5 | 284 |
+
+**Deep eaves were the only intervention that bought real dryness** — 229 h/yr
+for 4% of the sun, and the saving is on the *walls*; the north slope's wetness
+is unmoved (3,549 vs 3,556 h). A single tree costs 7% of the sun and returns
+38 h. Tall neighbours are worst on both counts and overcool the most.
+
+And the thing none of them changed:
+
+| | South ÷ north sun | North − south wet | Moss ratio |
+|---|---|---|---|
+| A | 2.12× | 542 h | 1.23× |
+| B | 1.86× | 508 h | 1.25× |
+| C | 1.99× | 529 h | 1.22× |
+| D | 1.83× | 547 h | 1.15× |
+| E | 2.36× | 551 h | 1.25× |
+
+The surroundings swing total sunlight by 26%. The **north–south wetness gap
+moves by 8%**. Which way a roof faces is a bigger lever than anything planted
+or built beside it — and that is the one finding here that a homeowner cannot
+act on after the fact.
 
 ---
 
@@ -77,7 +126,9 @@ something to act on. Each is defined in code with its thresholds named, in
 
 | Prediction | What drives it | R1 result |
 |---|---|---|
-| **Moss & algae** | wet **and** shaded — the two multiply, so neither alone is enough | 265 planes *very likely* or worse, 1,719 *unlikely* |
+| **Mould (VTT)** | surface temperature and surface RH, hour by hour — a *published, calibrated* model | index 0–6; house-level, 3.0–4.0 on House 1 |
+| **Moss (carbon balance)** | hours **hydrated**; mosses fix nothing while dry | net carbon/yr; north slope 1.15–1.25× south |
+| **Moss & algae** *(legacy index)* | wet **and** shaded — the two multiply | 265 planes *very likely* or worse, 1,719 *unlikely* |
 | **Solar PV** | shaded plane-of-array × area, 20% modules, PR 0.80, 70% usable | 23.5 MWp → 18.5 GWh/yr; 75% of planes worth quoting |
 | **Roof run-off** | driving rain × area × 0.85 run-off, less a 0.5 mm first flush | 174 Ml/yr; per-plane litres and gutter peak flow |
 | **Coating / UV life** | cumulative dose, 5% of POA, ranks which elevation repaints first | 4 bands, sheltered → severe |
@@ -87,12 +138,29 @@ something to act on. Each is defined in code with its thresholds named, in
 The last two need the hourly film series per patch, which the city run does not
 keep (35,972 patches × 8,760 h would be 2.5 GB). They run in the house pipeline.
 
-**These are indices, not calibrated models.** They are built from published
-thresholds and they rank surfaces; none has been checked against surveyed
-buildings, which needs inspection data we do not have. Material, texture,
-coatings, biocides and the zinc flashing that suppresses growth for metres
-downslope are all unmodelled, and material matters enormously — so read moss
-risk as *how hospitable is this surface*, not *this will be mossy*.
+**Three different kinds of claim are on that list, and mixing them up is the
+easiest way to misuse this.**
+
+- **Mould is published and calibrated.** Hukka & Viitanen's VTT model, as
+  updated by Ojanen et al. (2010), coefficients unchanged. Its *inputs* are
+  modelled — a one-node surface energy balance with no thermal mass — but the
+  growth law is not ours and is pinned to published anchors in the tests.
+- **Moss is ours and is not calibrated.** The physiology is standard
+  bryophyte ecophysiology; the constant converting accumulated carbon into
+  "established cover" has no field anchor. **Quote the ratios, never the
+  years.** The tests enforce that every published ratio is invariant to it.
+- **The rest are indices built from published thresholds.** They rank
+  surfaces; none has been checked against surveyed buildings.
+
+Material, texture, coatings, biocides and the zinc flashing that suppresses
+growth for metres downslope are all unmodelled, and material matters
+enormously — so read any of this as *how hospitable is this surface*, not
+*this will be mossy*.
+
+> **`risk.py` and `biogrowth.py` disagree about moss on purpose.** The legacy
+> index multiplies wetness by shade, which counts sunlight twice — sun has
+> already reduced the wet hours through evaporation. Where they differ, trust
+> `biogrowth`. See [PHYSICS §7.1](docs/PHYSICS.md#71-moss-and-algae).
 
 ---
 
@@ -189,9 +257,13 @@ E = Δ/(Δ+γ)·Rn/λ + γ/(Δ+γ)·[6.43(1+0.536u)·VPD/λ]/24        (Penman)
 |---|---|
 | `engine/v1_v2/` | photo pipeline (EXIF → CLIP filter → video frames → COLMAP prep) and the v2 engine (`skymodel`, `scene`, `solver2`, `raytrace`) |
 | `engine/v3/` | current engine: `solver3`, `moisture`, `canopy`, `weather3`, `validity` (which patches are real), `risk` (moss, decay, freeze–thaw), `potential` (PV, water, UV), plus scene definitions |
+| `engine/v3/biogrowth.py` | **mould (VTT, published) and moss (carbon balance, ours)**, plus the surface energy balance both need. The two halves have different epistemic status and the module says so |
+| `engine/v3/scenarios.py`, `run_scenarios.py` | the five controlled houses and their runner |
+| `vision/` | `moss_vision.py` — two-stage CLIP + roof-relative excess green over roof photographs. A screening tool with a measured failure rate, not a detector |
+| `research_desk/` | public write-ups: the five-house 3D simulation, *Is that tree too close?* |
 | `city/` | Cedar River adapter: `rf_scene` (load + orient + plane-cluster), `rf_faces` (values onto triangles), `rf_solve` (Embree), `rf_derive` (corrected means + every index), `rf_glb` (scene + layer export), `viewer_index.html` |
 | `runpod/` | GPU runbook — only needed for photogrammetry |
-| `tests/` | 192 tests; no network or scene data needed |
+| `tests/` | 272 tests; no network or scene data needed |
 | `docs/` | [`PHYSICS.md`](docs/PHYSICS.md) — every formula, constant and angle convention; the House 1 write-up; `results/house/` + `results/city/` |
 
 ---
@@ -200,10 +272,17 @@ E = Δ/(Δ+γ)·Rn/λ + γ/(Δ+γ)·[6.43(1+0.536u)·VPD/λ]/24        (Penman)
 
 ```bash
 pip install -r requirements.txt
-python -m pytest          # 192 tests, ~25 s
+python -m pytest          # 272 tests, ~40 s
 
 # one house, from a scene definition — ~30 s, CPU
 cd engine/v3 && python run_v3.py --spec scene_house1.json --tag house1 --patch 0.3
+
+# the five-house comparison — ~8 min, writes engine/results/scenarios/
+cd engine/v3 && python run_scenarios.py
+
+# the write-up, which reads scenario_scene.json over HTTP
+cd irradiance && python -m http.server 8778
+#   -> 127.0.0.1:8778/research_desk/sun-rain-five-houses.html
 
 # a city, from digital-cousin scene.glb + scene.json + trees.json
 cd city && python rf_solve.py --patch 2.5 --buildings all --roofs-only
@@ -262,7 +341,7 @@ Stated rather than buried:
 
 ---
 
-## Five bugs worth knowing about
+## Six bugs worth knowing about
 
 Found by validating rather than by the results looking wrong:
 
@@ -281,7 +360,15 @@ Found by validating rather than by the results looking wrong:
    39.2 to 16.4 kWh/m²/yr once each face was restricted to its own plane; 10%
    of faces moved by over 200. The two slopes are the entire point of the
    study, so smearing one into the other was not cosmetic.
-5. **Buried patches made the whole map red.** Covered above — the physics was
+5. **A secondary source had dropped a reciprocal from the VTT model.** The
+   published growth rate is `1 / (168 · t_m)`, where `t_m` is an initiation
+   *time* in weeks. A widely-circulated write-up prints it as the exponential
+   alone, reciprocal lost — which runs mould about **40,000× too fast** and
+   reaches visible growth inside an hour. Caught by checking the
+   implementation against the published 1.5-week initiation time rather than
+   against the formula as printed. `tests/test_biogrowth.py` now pins that
+   anchor so it cannot come back.
+6. **Buried patches made the whole map red.** Covered above — the physics was
    right and was separately re-verified (within narrow driving-rain bands,
    brighter patches are 157–291 h *drier*; across 546 buildings with both
    slopes, south is 289 h drier than north). What was wrong was the colour

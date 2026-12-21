@@ -26,6 +26,7 @@ for p in (str(V2SRC), str(HERE)):
 import scene as SC                      # noqa: E402  (v2 geometry, unchanged)
 import canopy                           # noqa: E402
 import moisture                         # noqa: E402
+import biogrowth                        # noqa: E402
 import weather3                         # noqa: E402
 from solver3 import solve_surface, summarise   # noqa: E402
 
@@ -94,6 +95,8 @@ def main() -> int:
     ap.add_argument("--spec", default=str(HERE / "scene_v3.json"))
     ap.add_argument("--patch", type=float, default=0.35)
     ap.add_argument("--tag", default="v3")
+    ap.add_argument("--no-biology", action="store_true",
+                    help="skip the mould and moss models (faster)")
     a = ap.parse_args()
 
     spec = json.loads(Path(a.spec).read_text(encoding="utf-8"))
@@ -127,7 +130,8 @@ def main() -> int:
         r = solve_surface(su, wx, occ, ground_mesh=gm, keep_hourly=True)
         mo = moisture.time_of_wetness(
             r["rain_hourly"], r["poa_hourly"], wx.temp_air,
-            wx.rel_humidity, wx.wind_speed, r["svf"])
+            wx.rel_humidity, wx.wind_speed, r["svf"],
+            biology=not a.no_biology)
         row = summarise(r, mo)
         rows.append(row)
         xyz = r["patch_xyz"]
@@ -137,11 +141,22 @@ def main() -> int:
             "kwh_m2": r["kwh_patch"], "wdr_l_m2": r["wdr_patch"],
             "hours_wet": mo["hours_wet"],
             "longest_wet_spell": mo["longest_wet_spell"],
-            "svf": r["svf"], "patch_area": r["patch_area"]}))
+            "svf": r["svf"], "patch_area": r["patch_area"],
+            **({} if a.no_biology else {
+                "mould_peak": mo["mould_peak"],
+                "moss_carbon_yr": mo["moss_carbon_yr"],
+                "moss_years_est": mo["moss_years_est"],
+                "overcool_h": mo["overcool_h"]})}))
         print(f"    {row['surface']:18s} az {row['azimuth_deg']:6.1f} | "
               f"sun {row['kwh_m2_mean']:6.0f} kWh/m2 | rain {row['wdr_mean']:6.1f} l/m2 | "
               f"WET {row['hours_wet_mean']:5d} h/yr (max {row['hours_wet_max']:5d}, "
               f"longest spell {row['longest_wet_spell_h']:4d} h)")
+        if not a.no_biology:
+            w = np.full(r["n_patches"], r["patch_area"])
+            print(f"      {'':18s} mould peak {np.average(mo['mould_peak'], weights=w):4.2f}"
+                  f" ({biogrowth.mould_band(float(np.average(mo['mould_peak'], weights=w)))})"
+                  f" | moss {np.average(mo['moss_carbon_yr'], weights=w):5.0f}/yr"
+                  f" | overcooled {np.average(mo['overcool_h'], weights=w):5.0f} h")
         del r, mo
 
     df = pd.DataFrame(rows)

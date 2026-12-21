@@ -75,6 +75,45 @@ def _openmeteo(lat, lon, year):
                  rel_humidity=np.clip(f("relative_humidity_2m"), 1, 100)))
 
 
+def _pick(om, om_key, frame, col, fallback, n):
+    """Open-Meteo first, then the TMY, then a constant -- and say which.
+
+    Written as a function rather than `om.get(k, frame[c])` because Python
+    evaluates that default eagerly: the TMY lookup would run, and warn, even
+    when Open-Meteo had the data all along.
+    """
+    if om_key in om:
+        return om[om_key]
+    if col in getattr(frame, "columns", ()):
+        return np.nan_to_num(frame[col].values, nan=fallback)
+    print(f"  (no {col} from either source; holding it at {fallback})")
+    return np.full(n, float(fallback))
+
+
+def _openmeteo_radiation(lat, lon, year):
+    """Hourly DNI, GHI and DHI for one real year, as a fallback for PVGIS.
+
+    Open-Meteo serves these as means over the PRECEDING hour, stamped at the
+    start of the interval, which is the same convention the rest of the loader
+    assumes. DNI comes direct from the API rather than being back-computed
+    from GHI and DHI, so a low sun cannot blow it up by dividing by a cosine
+    close to zero.
+    """
+    url = ("https://archive-api.open-meteo.com/v1/archive"
+           f"?latitude={lat:.4f}&longitude={lon:.4f}"
+           f"&start_date={year}-01-01&end_date={year}-12-31"
+           "&hourly=shortwave_radiation,direct_normal_irradiance,diffuse_radiation"
+           "&timezone=UTC")
+    with urllib.request.urlopen(url, timeout=90) as r:
+        h = json.loads(r.read().decode())["hourly"]
+    f = lambda k: np.nan_to_num(np.array(h[k], dtype=float))
+    return pd.DataFrame(
+        {"ghi": f("shortwave_radiation"),
+         "dni": f("direct_normal_irradiance"),
+         "dhi": f("diffuse_radiation")},
+        index=pd.to_datetime(h["time"], utc=True))
+
+
 # ---------------------------------------------------------------- cache
 # Both sources are fetched over the network on every run, which is slow and
 # fails outright behind a proxy or a strict TLS setup. One successful fetch is
@@ -119,17 +158,43 @@ def load(lat, lon, tz, altitude=0.0, year=2023) -> Weather:
     extra = pvlib.irradiance.get_extra_radiation(times).values
 
     src = []
-    tmy = _cached(f"pvgis_tmy_{lat:.3f}_{lon:.3f}.csv",
-                  lambda: pvlib.iotools.get_pvgis_tmy(
-                      lat, lon, map_variables=True, timeout=60)[0])
-    if tmy.index.tz is None:
-        tmy.index = tmy.index.tz_localize("UTC")
-    tmy = tmy.tz_convert(tz).sort_index()
-    tmy = tmy[~tmy.index.duplicated(keep="first")]
-    tmy["_k"] = list(zip(tmy.index.month, tmy.index.day, tmy.index.hour))
-    tmy = tmy.drop_duplicates("_k").set_index("_k")
-    sel = tmy.reindex(list(zip(times.month, times.day, times.hour))).ffill().bfill()
-    src.append("PVGIS TMY")
+    sel = None
+    try:
+        tmy = _cached(f"pvgis_tmy_{lat:.3f}_{lon:.3f}.csv",
+                      lambda: pvlib.iotools.get_pvgis_tmy(
+                          lat, lon, map_variables=True, timeout=60)[0])
+        if tmy.index.tz is None:
+            tmy.index = tmy.index.tz_localize("UTC")
+        tmy = tmy.tz_convert(tz).sort_index()
+        tmy = tmy[~tmy.index.duplicated(keep="first")]
+        tmy["_k"] = list(zip(tmy.index.month, tmy.index.day, tmy.index.hour))
+        tmy = tmy.drop_duplicates("_k").set_index("_k")
+        sel = tmy.reindex(list(zip(times.month, times.day, times.hour))).ffill().bfill()
+        src.append("PVGIS TMY")
+    except Exception as exc:                                   # noqa: BLE001
+        # PVGIS is blocked on some networks outright -- the host refuses the
+        # connection, which no certificate bundle fixes. Rather than fail the
+        # whole run, fall back to Open-Meteo's reanalysis irradiance for the
+        # same real year.
+        #
+        # This is not purely a degradation. The module's own argument for
+        # taking rain and wind from one real year is that their correlation is
+        # physical; taking irradiance from a synthetic typical year breaks the
+        # same correlation between cloud, rain and sunshine. The fallback puts
+        # every variable on one real calendar. What it loses is that a single
+        # year is not a typical year, so totals carry that year's weather.
+        print(f"  (PVGIS unavailable: {type(exc).__name__}; "
+              f"using Open-Meteo reanalysis irradiance for {year})")
+
+    if sel is None:
+        rad = _cached(f"openmeteo_rad_{lat:.3f}_{lon:.3f}_{year}.csv",
+                      lambda: _openmeteo_radiation(lat, lon, year))
+        if rad.index.tz is None:
+            rad.index = rad.index.tz_localize("UTC")
+        rad = rad.tz_convert(tz)
+        sel = rad.reindex(times, method="nearest",
+                          tolerance=pd.Timedelta("1h")).ffill().bfill()
+        src.append(f"Open-Meteo reanalysis irradiance {year}")
 
     # Surface weather (rain, wind, temperature, humidity) all come from
     # Open-Meteo for ONE REAL YEAR so they stay mutually consistent. PVGIS
@@ -165,12 +230,17 @@ def load(lat, lon, tz, altitude=0.0, year=2023) -> Weather:
         ghi=np.nan_to_num(sel["ghi"].values),
         dhi=np.nan_to_num(sel["dhi"].values),
         dni_extra=extra,
-        temp_air=om.get("temp_air", np.nan_to_num(sel["temp_air"].values)),
-        rel_humidity=om.get("rel_humidity",
-                            np.clip(np.nan_to_num(sel["relative_humidity"].values,
-                                                  nan=80.0), 1, 100)),
-        wind_speed=om.get("wind_speed", np.nan_to_num(sel["wind_speed"].values)),
-        wind_dir=om.get("wind_dir", np.nan_to_num(sel["wind_direction"].values)),
+        # The TMY carries air temperature, humidity and wind as well, so it can
+        # stand in if Open-Meteo is the thing that failed. On the Open-Meteo
+        # radiation fallback those columns do not exist, hence the guard: with
+        # both sources down there is no weather and the run should say so
+        # rather than quietly model a still, bone-dry year.
+        temp_air=_pick(om, "temp_air", sel, "temp_air", 10.0, len(times)),
+        rel_humidity=np.clip(
+            _pick(om, "rel_humidity", sel, "relative_humidity", 80.0, len(times)),
+            1, 100),
+        wind_speed=_pick(om, "wind_speed", sel, "wind_speed", 2.0, len(times)),
+        wind_dir=_pick(om, "wind_dir", sel, "wind_direction", 180.0, len(times)),
         rain_mm=rain_mm,
         source=" + ".join(src),
     )

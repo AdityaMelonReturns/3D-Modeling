@@ -100,7 +100,7 @@ def wind_at_surface(wind_ms, svf):
 
 def time_of_wetness(rain_on_patch, poa, temp_c, rh_pct, wind_ms, svf, *,
                     w_max=W_MAX_MM, wet_threshold=WET_THRESHOLD_MM,
-                    chunk=256):
+                    chunk=256, biology=None):
     """Hourly water balance per patch.
 
     rain_on_patch : (n_patches, n_hours) wind-driven rain reaching the patch, mm/h
@@ -114,6 +114,27 @@ def time_of_wetness(rain_on_patch, poa, temp_c, rh_pct, wind_ms, svf, *,
         n_wet_events       how many separate wetting events
         evap_mm            total evaporation, mm/yr
         rain_mm            total driving rain received, mm/yr
+
+    biology : None, True, or a dict of options passed to engine/v3/biogrowth.
+        When set, the VTT mould index and the moss carbon balance are advanced
+        inside this same hourly loop and returned alongside. They are stepped
+        here rather than afterwards for one reason: both are path-dependent --
+        mould that grows in autumn and declines over winter does not end where
+        a model fed annual averages would put it -- and keeping the hourly film
+        would cost 2.5 GB on the city run. Stepping in place costs one float
+        per patch.
+
+        Options: sensitivity, decline (material classes), absorptivity,
+        emissivity (surface energy balance).
+
+        Adds per-patch:
+            mould_index        VTT index at the end of the year, 0-6
+            mould_peak         highest value reached during the year
+            moss_carbon_yr     net moss carbon gain per year (the rate)
+            moss_years_est     years to established cover at that rate
+            moss_productive_h  hours hydrated AND in net carbon gain
+            surface_rh_mean    mean RH at the surface, %
+            overcool_h         hours the surface sat below air temperature
     """
     rain_on_patch = np.asarray(rain_on_patch, dtype=np.float32)
     poa = np.asarray(poa, dtype=np.float32)
@@ -124,11 +145,30 @@ def time_of_wetness(rain_on_patch, poa, temp_c, rh_pct, wind_ms, svf, *,
     events = np.zeros(n_p, dtype=np.int32)
     evap_tot = np.zeros(n_p, dtype=np.float64)
 
+    bio = {} if biology is None or biology is False else (
+        {} if biology is True else dict(biology))
+    want_bio = biology is not None and biology is not False
+    if want_bio:
+        import biogrowth as BG
+        mould_i = np.zeros(n_p); mould_p = np.zeros(n_p)
+        moss_c = np.zeros(n_p); moss_y = np.zeros(n_p); moss_h = np.zeros(n_p)
+        srh_sum = np.zeros(n_p); overcool = np.zeros(n_p)
+
     for a in range(0, n_p, chunk):
         b = min(a + chunk, n_p)
         u = wind_at_surface(wind_ms[None, :], svf[a:b, None])
         E = evaporation_mm_per_hour(poa[a:b], temp_c[None, :],
                                     rh_pct[None, :], u).astype(np.float32)
+
+        if want_bio:
+            mould = BG.MouldIndex(b - a,
+                                  sensitivity=bio.get("sensitivity", "sensitive"),
+                                  decline=bio.get("decline", "relevant"))
+            moss = BG.MossIndex(b - a)
+            t_surf = BG.surface_temperature(
+                poa[a:b], temp_c[None, :], rh_pct[None, :], u, svf[a:b, None],
+                absorptivity=bio.get("absorptivity", BG.ABSORPTIVITY),
+                emissivity=bio.get("emissivity", BG.EMISSIVITY))
 
         W = np.zeros(b - a, dtype=np.float32)
         run = np.zeros(b - a, dtype=np.int32)
@@ -145,13 +185,35 @@ def time_of_wetness(rain_on_patch, poa, temp_c, rh_pct, wind_ms, svf, *,
             longest[a:b] = np.maximum(longest[a:b], run)
             prev_wet = wet
 
-    return dict(
+            if want_bio:
+                ts = t_surf[:, h]
+                srh = BG.surface_rh(ts, temp_c[h], rh_pct[h], film_present=wet)
+                mould.step(ts, srh)
+                moss.step(wet, poa[a:b, h], ts)
+                srh_sum[a:b] += srh
+                overcool[a:b] += ts < temp_c[h]
+
+        if want_bio:
+            mould_i[a:b] = mould.M
+            mould_p[a:b] = mould.peak
+            moss_c[a:b] = moss.carbon_per_year
+            moss_y[a:b] = moss.years_to()
+            moss_h[a:b] = moss.wet_productive
+
+    out = dict(
         hours_wet=hours_wet.astype(float),
         longest_wet_spell=longest.astype(float),
         n_wet_events=events.astype(float),
         evap_mm=evap_tot,
         rain_mm=rain_on_patch.sum(axis=1).astype(float),
     )
+    if want_bio:
+        out.update(mould_index=mould_i, mould_peak=mould_p,
+                   moss_carbon_yr=moss_c, moss_years_est=moss_y,
+                   moss_productive_h=moss_h,
+                   surface_rh_mean=srh_sum / max(n_h, 1),
+                   overcool_h=overcool)
+    return out
 
 
 def wetness_class(hours):

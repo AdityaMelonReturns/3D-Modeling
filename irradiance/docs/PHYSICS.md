@@ -384,16 +384,80 @@ rain, and rain dominates.
 ## 7. What the field predicts
 
 Hours wet and kWh/m² are intermediate quantities. These are the mechanisms
-they feed. All six are **indices built from published thresholds**, not models
-calibrated against surveyed buildings — they rank surfaces, they do not
-predict dates.
+they feed, and they are **not all the same kind of claim**. Read the status
+line under each heading before quoting a number from it.
+
+| | Status |
+|---|---|
+| 7.2 Mould (VTT) | **Published and calibrated.** Hukka & Viitanen's regression, coefficients unchanged. Validated against published anchors in `tests/test_biogrowth.py`. |
+| 7.1 Moss (carbon balance) | **Ours.** Standard bryophyte physiology, but the aggregation into an index is ours and nothing is fitted to surveyed roofs. Ratios are meaningful; absolute years are illustrative. |
+| 7.3–7.7 | **Indices built from published thresholds.** They rank surfaces. They do not predict dates. |
 
 ### 7.1 Moss and algae
 
-Colonisation needs water for long enough to metabolise *and* shade — direct
-sun both desiccates and delivers UV. The two are each necessary, so they
-**multiply**; averaging them would call a bone-dry shaded roof and a soaking
-sunlit roof both "moderate", when neither supports growth.
+**Status: ours, uncalibrated. Implemented in `engine/v3/biogrowth.py`
+(`MossIndex`). Read the ratios, not the years.**
+
+Mosses are **poikilohydric**: they have no roots, no cuticle and no stomata,
+and their water content tracks the surface they sit on. A moss fixes carbon
+only while it is hydrated, and while it is dry it is metabolically inert —
+not dying, just stopped (Proctor et al. 2007 on desiccation tolerance).
+
+That single fact sets the model's shape. The limiting resource on a roof is
+not light and not nutrients. It is **hours hydrated**, and those come straight
+out of the water balance in §5. So we run a carbon balance over the year and
+only let it accumulate on the hours a water film is present:
+
+```
+PAR        = 0.45 · 4.57 · POA                    µmol/m²/s from broadband W/m²
+f_light    = PAR / (PAR + 50)                     rectangular hyperbola
+f_T        = skewed parabola, 0 at 0 °C and 30 °C, 1 at 15 °C
+resp       = 0.12 · 2^((T − 20)/10)               Q10 = 2
+
+wet hour:   dC = ( f_light·f_T − resp·f_T ) dt
+dry hour:   dC = ( −0.010 · f_light ) dt          photoinhibition only
+C          = max(C, 0)
+```
+
+| Constant | Value | Source |
+|---|---|---|
+| PAR fraction | 0.45 of broadband, 4.57 µmol/J | standard conversion |
+| half-saturation | 50 µmol/m²/s | bryophyte light saturation is reported 30–270 µmol/m²/s (Glime, *Bryophyte Ecology*, ch. 9); 50 saturates inside that band |
+| dark respiration | 0.12 of Pmax at 20 °C | why a permanently sunless wet surface still does not accumulate moss |
+| T optimum | 15 °C | reported optima span 0–30 °C with wide scatter; mid-range for temperate roof species |
+| photoinhibition | 0.010 /h at saturation | a desiccated moss cannot dissipate absorbed light photochemically |
+
+**Sun enters with both signs, and this is the part people get backwards.**
+While the surface is hydrated, light drives photosynthesis and *helps* — and
+it saturates fast, so a dim north slope is already near-saturated. While the
+surface is desiccated, light only damages. What actually keeps a south-facing
+roof clean is therefore **not** that sunlight is hostile to moss. It is that
+sunlight removes the water, and the wet hours it removes are worth far more
+than the photosynthesis it would have powered. That coupling lives in the
+water balance, not in this module.
+
+The model confirms this when you run it: in the five-house set (README,
+*Five houses*) the
+north slope grows moss 1.15–1.25× faster than the south slope of the *same*
+roof, and the gap tracks the 508–551 h wetness gap, not the 2× sunlight gap.
+
+#### The one free constant
+
+`MOSS_FULL = 1000` converts accumulated net carbon into "full cover". We have
+no measured moss age for any roof, so **this cannot be fitted**, and
+pretending otherwise would be the dishonest move. It is set so a surface in
+continuous net gain reaches established cover in about three years, which is
+the order the roofing trade quotes locally.
+
+Everything the model actually claims therefore lives in the **ratios** —
+which surface colonises faster, and by how much — because those depend only
+on the physiology above and not on this constant at all. `tests/test_biogrowth.py`
+holds the module to that: rescale `MOSS_FULL` and every published ratio is
+unchanged to machine precision.
+
+#### The legacy index, and why it disagrees
+
+`engine/v3/risk.py` still carries the original screening index:
 
 ```
 wet   = ramp(hours_wet, 1500, 3000)
@@ -401,25 +465,101 @@ shade = 1 − ramp(kWh/m²,  400, 1100)
 index = wet · shade · (0.80 + 0.20·ramp(longest_spell_h, 24, 72))
 ```
 
-`ramp(x, lo, hi)` is 0 below `lo`, 1 above `hi`, linear between.
+It is kept because the city layers were built on it and it is cheap — it needs
+only annual totals, not an hourly loop over 36,000 patches. **But it is
+wrong in a specific, knowable way, and the two models now disagree by design.**
 
-| Threshold | Value | Why |
-|---|---|---|
-| wet floor / ceiling | 1,500 / 3,000 h/yr | below, growth is slow and patchy; above, moisture has stopped limiting |
-| sun floor / ceiling | 400 / 1,100 kWh/m²/yr | below, deeply shaded; above, an open plane that dries hard |
-| spell length | 24 → 72 h | one long unbroken wet period matters more than the same hours split up |
+The `shade` factor penalises sunlight a second time. Sunlight has *already*
+reduced `hours_wet` through evaporation in the water balance; multiplying by
+`shade` on top of that counts the same physical effect twice. The legacy index
+therefore exaggerates the north–south difference, and it will call a shaded
+but genuinely dry surface mossy when it is not.
 
-Bands: 0.25 *possible* · 0.45 *likely* · 0.65 *very likely* · 0.85 *near
-certain*. The scale is **absolute, not percentile-stretched** — stretching it
-would make the worst roof in any neighbourhood look equally bad everywhere.
+Where the two disagree, **trust `biogrowth.MossIndex`**. The legacy index is a
+screening heuristic; keep using it for whole-city triage, and do not quote it
+in a comparison between two faces of one roof.
 
-**Not modelled:** nutrient supply and spore availability (a roof under a tree
-gets no credit for the litter it collects), surface material and texture,
-pitch-driven run-off, coatings and biocides, and zinc or copper flashing that
-suppresses growth for metres downslope. Material matters enormously and we do
-not know it.
+### 7.2 Mould on the envelope — the VTT model
 
-### 7.2 Timber decay
+**Status: published and calibrated. Implemented in `engine/v3/biogrowth.py`
+(`MouldIndex`). Coefficients unchanged from the source.**
+
+The VTT model (Hukka & Viitanen 1999; updated and extended to more materials
+by Ojanen et al., *Thermal Performance of the Exterior Envelopes of Whole
+Buildings XI*, ORNL 2010) tracks a **mould index** M from 0 to 6 on a surface,
+hour by hour, from surface temperature and surface relative humidity:
+
+| M | Meaning |
+|---|---|
+| 0 | no growth |
+| 1 | some growth detectable only by microscopy |
+| 2 | moderate microscopic growth |
+| 3 | **visible growth**, under 10% coverage |
+| 4 | visible, 10–50% |
+| 5 | plentiful, over 50% |
+| 6 | very heavy, near-100% coverage |
+
+```
+dM/dt = k1(M) · k2(M) · 1 / (168 · t_m)
+
+t_m   = exp( −0.68·ln T − 13.9·ln RH + 0.14·W − 0.33·SQ + 66.02 )     weeks
+```
+
+`W` is the wood species term and `SQ` the surface-quality term; both are 0
+here. `k1` switches at M = 1 and carries the material sensitivity class. `k2`
+is the ceiling term `max(1 − e^(2.3(M − Mmax)), 0)`, which makes growth stall
+as M approaches the maximum that humidity allows.
+
+> **The reciprocal in `dM/dt` is load-bearing.** `t_m` is a *time* in weeks,
+> so the growth rate is its inverse. A widely-circulated secondary write-up of
+> this model prints the rate formula with the reciprocal dropped, which runs
+> mould roughly **40,000× too fast** and reaches M = 1 inside a single hour.
+> `tests/test_biogrowth.py::TestVTTInitiation` pins the published initiation
+> time precisely so that this cannot be reintroduced.
+
+**Critical humidity.** Below `RHcrit` nothing grows, however long you wait:
+
+```
+RHcrit = −0.00267 T³ + 0.160 T² − 3.13 T + 100      (T ≤ 20 °C)
+       = 80                                          (T > 20 °C)
+```
+
+**Decline.** Unlike moss, mould loses index when conditions turn unfavourable,
+in three bands — a fast drop for the first 6 h, flat from 6 h to 24 h, then a
+slow decline — scaled by a material-dependent coefficient.
+
+**Material classes.** Four sensitivity classes and four decline classes. The
+runs here use `sensitive` / `relevant`, mid-range for painted timber and
+board. Note that the published ~1.5-week initiation anchor belongs to the
+**very sensitive** class (pine sapwood, k1 = 1.0), which is what the original
+regression was fitted on; the default class is legitimately 1.7× slower.
+
+#### Surface temperature and surface humidity
+
+VTT needs conditions **at the surface**, not in the air, and on a roof those
+differ by a lot. The surface is solved from an energy balance:
+
+```
+εσ(T_s⁴ − T_sky⁴)·SVF  +  h(T_s − T_air)  =  α·POA
+h      = 5.7 + 3.8·u                                   W/m²K
+T_sky  = T_air · ε_sky^0.25,   ε_sky = 1.24 (e/T)^(1/7)   (Brutsaert)
+```
+
+Surface RH then follows from the air's vapour pressure read at the surface
+temperature, capped at 100%, and pinned to 100% whenever a water film is
+present.
+
+**This is the Künzel mechanism**, and it is the reason an open roof is worse
+than a sheltered one even before rain is considered. On a clear night a
+surface with a high sky view factor radiates to an effective sky temperature
+tens of degrees below air, **overcools below the dewpoint, and wets itself
+from the air with no rain at all** (Künzel, *Effect of radiation cooling on
+façade moisture and microbial growth*, ORNL 2007 — the same mechanism behind
+the "tiger pattern" of algal stripes on insulated façades). The five-house run
+records 5,500–5,900 overcooled hours a year, and the tall-neighbour scenario
+has the most of all.
+
+### 7.3 Timber decay
 
 Decay fungi need free water **and** warmth together. Viitanen's dose-response
 work on Scots pine and spruce — which underpins the VTT mould model and the
@@ -434,7 +574,7 @@ decay_hours = Σ_hours  wet(h) · ramp(T(h), 5 °C, 25 °C)
 Reported in hours, not as a 0–1 index, so it can be compared against the raw
 wet hours it refines. Bands at 150 / 600 / 1,500 h.
 
-### 7.3 Freeze–thaw
+### 7.4 Freeze–thaw
 
 Spalling of masonry, render and tile needs the surface to be wet **and** to
 cross zero. A dry frost does nothing; a wet mild winter does nothing. What
@@ -451,7 +591,7 @@ house pipeline, where the arrays are already in memory.
 
 → `engine/v3/risk.py`, guarded by `tests/test_risk.py`
 
-### 7.4 Solar PV
+### 7.5 Solar PV
 
 ```
 kWp    = area · 0.70 · 0.20 · 1 kW/m²        (STC)
@@ -474,7 +614,7 @@ is the sanity bound the tests assert.
 R1: **23.5 MWp** across 168,179 m² of roof, **18.5 GWh/yr**, with 2,436 of
 3,253 planes worth quoting.
 
-### 7.5 Rainwater and drainage
+### 7.6 Rainwater and drainage
 
 The driving-rain total already carries the free-fall term `R·cos β`, so
 `wdr × plane area` is the volume arriving on that plane in litres per year,
@@ -496,7 +636,7 @@ use a local rainfall-intensity standard for actual gutter sizing.
 
 R1: **174 Ml/yr** of roof run-off.
 
-### 7.6 UV and coating life
+### 7.7 UV and coating life
 
 Coatings, sealants, membranes and plastics age with cumulative solar dose, and
 manufacturers' accelerated weathering is quoted against total received energy.
@@ -519,8 +659,21 @@ kWh/m²/yr: *sheltered* → *moderate* → *high* → *severe*.
 
 | Source | Supplies |
 |---|---|
-| **PVGIS** typical meteorological year | DNI, GHI, DHI |
+| **PVGIS** typical meteorological year | DNI, GHI, DHI — *when reachable* |
+| **Open-Meteo reanalysis**, one real year | DNI, GHI, DHI — fallback, and now the default in practice |
 | **Open-Meteo ERA5**, one real year | rain, wind speed, wind direction, temperature, humidity |
+
+> **PVGIS is blocked on some networks outright** — the host refuses the TLS
+> connection rather than failing to verify it, so no certificate bundle fixes
+> it. Rather than lose the run, `weather3.py` falls back to Open-Meteo's
+> reanalysis irradiance for the same year, and **says so on every run**. Check
+> the `source` line printed at the top of any result before comparing two
+> runs: a PVGIS-TMY run and an Open-Meteo-2023 run are not the same record.
+>
+> The fallback is in one way an **improvement**. Under PVGIS the irradiance
+> came from a *typical* year while rain and wind came from 2023 — the same
+> cross-year pairing the note below warns about, left in place for sun. With
+> the fallback, every variable comes from one real year.
 
 Every *surface* variable comes from the same real year. This is deliberate:
 wind-driven rain is driven by the **correlation** between rain and wind —
@@ -551,9 +704,20 @@ Stated rather than buried:
 - **2,487 of 35,972 R1 patches are buried** inside overlapping LoD2 solids and
   are excluded — see section 6. The exclusion is reported on every run and in
   the viewer's legend; it is never silent.
-- **The six predictions in section 7 are uncalibrated indices.** They rank
-  surfaces from published thresholds. None has been checked against inspection
-  data, and none knows the roof material.
+- **Sections 7.3–7.7 are uncalibrated indices.** They rank surfaces from
+  published thresholds. None has been checked against inspection data, and
+  none knows the roof material.
+- **The moss model (7.1) is ours and is not calibrated.** The physiology is
+  standard; the scale constant that converts carbon into "established cover"
+  has no field anchor. Quote the ratios between surfaces, never the years.
+- **The mould model (7.2) is published and calibrated, but its inputs are
+  modelled.** Surface temperature and surface RH come from a one-node energy
+  balance with no thermal mass, no material moisture storage and a
+  first-order wind term. VTT itself is sound; what it is being fed is an
+  approximation, and a roof with real thermal mass will lag it.
+- **`risk.py` and `biogrowth.py` disagree about moss on purpose.** See 7.1.
+  The legacy index double-counts sunlight. It is kept for whole-city triage
+  only.
 - **House 1 only:** photo-estimated dimensions, wall directions carry **26°**
   of uncertainty. None of this applies to the city, where geometry is measured.
 
@@ -561,7 +725,7 @@ Stated rather than buried:
 
 ## 10. What is checked automatically
 
-`python -m pytest` — 192 tests, about 25 seconds, no network needed.
+`python -m pytest` — 272 tests, about 40 seconds, no network needed.
 
 | Check | Result |
 |---|---|
@@ -577,8 +741,27 @@ Stated rather than buried:
 | Ridge stays sharp | median error < 20 kWh/m²/yr per plane |
 | Buried patch test is not a tuned threshold | `svf > 1e-9`, and 1e-12 still fails |
 | Buried zeros collapse a percentile scale | reproduced, then excluded |
-| Moss needs both drivers | dry-shaded < 0.05, wet-sunny < 0.05, wet-shaded > 0.9 |
+| Moss needs both drivers *(legacy index)* | dry-shaded < 0.05, wet-sunny < 0.05, wet-shaded > 0.9 |
 | Moss ranks north above south slope | the House 1 contrast, as an assertion |
+| **VTT critical RH at 20 °C** | **80.04%, the published value** |
+| **VTT initiation, 20 °C / 97% RH** | **250 h = 1.49 weeks vs ~1.5 published** |
+| **VTT M=1 → M=3 at 22 °C** | **1.39 weeks vs ~1.4 published (Ojanen, pine)** |
+| **VTT rate is not 40,000× too fast** | **M < 0.01 after one hour — the reciprocal guard** |
+| VTT ceiling | 6.00 at saturation, A at RHmin, never exceeds 6 |
+| VTT decline has three bands | falls to 6 h, flat 6→24 h, slow after |
+| No growth below critical RH, below 0 °C or above 50 °C | index stays exactly 0 |
+| Sensitivity classes differ only by their k factor | ratio matches k11 to 2% |
+| Surface overcools under open sky | and less under a tree; the Künzel mechanism |
+| Cold surface reads higher RH than the air | the reason overcooling matters |
+| **Moss ratios are invariant to the free constant** | **rescale `MOSS_FULL`, ratios unchanged to 1e-9** |
+| Moss rate is independent of run length | doubling the run changes it < 2% |
+| Moss needs hydration, not light | never-wet surface fixes exactly 0 carbon |
+| Drying beats the photosynthesis it costs | the coupled claim, as an assertion |
+| Five houses are the same house | every building field identical but the eaves |
+| Ridge runs east–west in all five | the north–south finding depends on it |
+| North slope wetter in every scenario | and the gap varies < 15% across them |
+| Eaves dry the house 3× more than anything else | the article's bolded claim |
+| Scene JSON carries every field the article colours by | and the roof names it hardcodes |
 | Decay ignores cold wet hours | 100 h at 2 °C scores 0.0 |
 | Freeze–thaw counts transitions | 48 h frozen = **one** cycle |
 | PV: two routes to the same kWh agree | kWp × specific yield = POA × area × PR |

@@ -1,0 +1,12 @@
+# Optional: the roof-photo screening tool in vision/moss_vision.py only.
+#
+# Deliberately NOT in requirements.txt and NOT installed in CI. Torch is a
+# ~2 GB install and nothing in tests/ imports it, so putting it in the core
+# file would make every test run pay for a tool the engine does not use.
+#
+#     pip install -r requirements-vision.txt
+#     python vision/moss_vision.py --images <dir>
+
+torch>=2.2
+open_clip_torch>=2.24     # ViT-B-32, laion2b_s34b_b79k weights
+opencv-python>=4.9        # tiling and overlay rendering
