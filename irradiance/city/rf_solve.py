@@ -21,6 +21,7 @@ free-fall plus wind-driven rain, Penman drying -- is the v3 physics unchanged.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures as cf
 import sys
 import time
 from pathlib import Path
@@ -79,6 +80,96 @@ import solver3                             # noqa: E402
 solver3.occlude = _patch_occlude
 
 
+
+# ---------------------------------------------------------------------------
+# Parallel solve
+#
+# The loop over buildings is embarrassingly parallel -- each building reads the
+# shared occluder BVHs and writes only its own rows -- and the solver is
+# otherwise entirely serial on one core. Everything here is CPU work: Embree is
+# Intel's CPU ray tracer with no CUDA path, and the rest is numpy, so cores are
+# the only thing that makes this faster. A GPU does nothing for it.
+#
+# On Linux a worker inherits the parent's BVHs through fork, so startup is
+# free. On Windows, spawn means each worker rebuilds them -- about a minute,
+# paid once per worker and amortised over the run. Memory is roughly 300 MB a
+# worker, so --workers should stay under (RAM_GB * 3) as well as under the
+# core count.
+# ---------------------------------------------------------------------------
+_CTX = {}
+
+
+def _build_context(a):
+    """Scene, occluder BVHs and weather. Called once per process."""
+    rf = rf_scene.load()
+    built = trimesh.util.concatenate([rf.roof_mesh, rf.wall_mesh])
+    occ = [(Embree(built), np.zeros(12)), (Embree(rf.terrain), np.zeros(12))]
+
+    tm = canopy.monthly_transmittance
+    groups = {"c": ("evergreen", []), "d": ("deciduous", [])}
+    unit = trimesh.creation.icosphere(subdivisions=1)
+    for ell, _, meta in rf_scene.tree_occluders(rf):
+        crown = unit.copy()
+        crown.apply_scale(ell.radii)
+        crown.apply_translation(ell.centre)
+        groups.get(meta.get("k", "d"), groups["d"])[1].append(crown)
+    for k, (profile, crowns) in groups.items():
+        if crowns:
+            occ.append((Embree(trimesh.util.concatenate(crowns)), tm(profile)))
+
+    wx = weather3.load(rf.lat, rf.lon, "Etc/GMT+8", 30, a.year)
+    return rf, occ, wx
+
+
+def _worker_init(a):
+    _CTX["v"] = _build_context(a)
+    _CTX["a"] = a
+
+
+def _solve_buildings(rf, occ, wx, bids, a, progress=None):
+    """Solve a list of buildings. Returns (surface rows, patch frames)."""
+    rows, prows = [], []
+    done = 0
+    for b in bids:
+        surfs = rf_scene.building_surfaces(rf, b, patch_step=a.patch)
+        if a.roofs_only:
+            surfs = [s for s in surfs if s.kind == "roof"]
+        if not surfs:
+            continue
+        meta = rf.buildings[b]
+        for s in surfs:
+            r = solve_surface(s, wx, occ, ground_mesh=None, keep_hourly=True)
+            mo = moisture.time_of_wetness(r["rain_hourly"], r["poa_hourly"],
+                                          wx.temp_air, wx.rel_humidity,
+                                          wx.wind_speed, r["svf"],
+                                          biology=not a.no_biology)
+            row = summarise(r, mo)
+            row.update(bid=b, address=str(meta.get("address", "")).strip(),
+                       lod=meta.get("lod"), year_built=meta.get("year_built"))
+            rows.append(row)
+            xyz = r["patch_xyz"]
+            prows.append(pd.DataFrame({
+                "bid": b, "surface": r["label"], "kind": r["kind"],
+                "x": xyz[:, 0], "y": xyz[:, 1], "z": xyz[:, 2],
+                "kwh_m2": r["kwh_patch"], "wdr_l_m2": r["wdr_patch"],
+                "hours_wet": mo["hours_wet"], "svf": r["svf"],
+                "patch_area": r["patch_area"],
+                **({} if a.no_biology else {
+                    "mould_peak": mo["mould_peak"],
+                    "moss_carbon_yr": mo["moss_carbon_yr"]})}))
+            del r, mo
+        done += 1
+        if progress is not None:
+            progress(done, len(rows))
+    return rows, prows
+
+
+def _solve_chunk(bids):
+    """Entry point in a worker process."""
+    rf, occ, wx = _CTX["v"]
+    return _solve_buildings(rf, occ, wx, bids, _CTX["a"])
+
+
 @_inputs.guard
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -90,6 +181,11 @@ def main() -> int:
                     help="skip the mould and moss models (much faster)")
     ap.add_argument("--year", type=int, default=2023)
     ap.add_argument("--tag", default="R1")
+    ap.add_argument("--workers", type=int, default=1,
+                    help="processes to split the buildings over. CPU cores are "
+                         "the only thing that speeds this up; a GPU does not "
+                         "help, Embree is a CPU ray tracer. Budget ~300 MB per "
+                         "worker.")
     a = ap.parse_args()
 
     _inputs.require_scene(rf_scene.DATA)
@@ -149,43 +245,44 @@ def main() -> int:
           f"mean wind {wx.wind_speed.mean():.1f} m/s\n")
 
     # ---------------------------------------------------------------- solve
-    rows, prows = [], []
     t = time.time()
-    done = 0
-    for bi, b in enumerate(bids):
-        surfs = rf_scene.building_surfaces(rf, b, patch_step=a.patch)
-        if a.roofs_only:
-            surfs = [s for s in surfs if s.kind == "roof"]
-        if not surfs:
-            continue
-        meta = rf.buildings[b]
-        for s in surfs:
-            r = solve_surface(s, wx, occ, ground_mesh=None, keep_hourly=True)
-            mo = moisture.time_of_wetness(r["rain_hourly"], r["poa_hourly"],
-                                          wx.temp_air, wx.rel_humidity,
-                                          wx.wind_speed, r["svf"],
-                                          biology=not a.no_biology)
-            row = summarise(r, mo)
-            row.update(bid=b, address=str(meta.get("address", "")).strip(),
-                       lod=meta.get("lod"), year_built=meta.get("year_built"))
-            rows.append(row)
-            xyz = r["patch_xyz"]
-            prows.append(pd.DataFrame({
-                "bid": b, "surface": r["label"], "kind": r["kind"],
-                "x": xyz[:, 0], "y": xyz[:, 1], "z": xyz[:, 2],
-                "kwh_m2": r["kwh_patch"], "wdr_l_m2": r["wdr_patch"],
-                "hours_wet": mo["hours_wet"], "svf": r["svf"],
-                "patch_area": r["patch_area"],
-                **({} if a.no_biology else {
-                    "mould_peak": mo["mould_peak"],
-                    "moss_carbon_yr": mo["moss_carbon_yr"]})}))
-            del r, mo
-        done += 1
-        if done % 25 == 0 or bi == len(bids) - 1:
-            el = time.time() - t
-            print(f"    {done:4d}/{len(bids)} buildings  {len(rows):6d} surfaces  "
-                  f"{el:6.0f}s  ({el / max(done,1):.2f}s each)")
+    n_work = max(1, int(a.workers))
 
+    if n_work == 1:
+        def progress(done, n_rows):
+            if done % 25 == 0 or done == len(bids):
+                el = time.time() - t
+                print(f"    {done:4d}/{len(bids)} buildings  {n_rows:6d} surfaces  "
+                      f"{el:6.0f}s  ({el / max(done,1):.2f}s each)")
+        rows, prows = _solve_buildings(rf, occ, wx, bids, a, progress)
+    else:
+        # Round-robin rather than contiguous blocks: buildings vary a lot in
+        # size, and neighbouring ids are often the same sort of building, so
+        # contiguous slices finish at very different times.
+        shares = [bids[i::n_work] for i in range(n_work)]
+        print(f"    {n_work} workers, {min(len(x) for x in shares)}"
+              f"-{max(len(x) for x in shares)} buildings each"
+              f" (each rebuilds its own BVHs first)")
+        rows, prows = [], []
+        with cf.ProcessPoolExecutor(max_workers=n_work,
+                                    initializer=_worker_init,
+                                    initargs=(a,)) as pool:
+            futures = {pool.submit(_solve_chunk, sh): i
+                       for i, sh in enumerate(shares)}
+            for n, fut in enumerate(cf.as_completed(futures), 1):
+                r_rows, r_prows = fut.result()
+                rows += r_rows
+                prows += r_prows
+                el = time.time() - t
+                print(f"    worker {futures[fut]} done "
+                      f"({n}/{n_work})  {len(rows):6d} surfaces  {el:6.0f}s")
+        # worker order is nondeterministic; sort so the CSV is reproducible
+        order = sorted(range(len(rows)),
+                       key=lambda i: (rows[i]["bid"], rows[i]["surface"]))
+        rows = [rows[i] for i in order]
+        prows = [prows[i] for i in order]
+
+    done = len({r["bid"] for r in rows})
     df = pd.DataFrame(rows)
     patches = pd.concat(prows, ignore_index=True)
     df.to_csv(RESULTS / f"{a.tag}_surfaces.csv", index=False)
