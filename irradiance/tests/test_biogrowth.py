@@ -380,3 +380,98 @@ class TestMossScaleInvariance:
 
     def test_bands_are_strings(self):
         assert isinstance(moss_band(0.5), str)
+
+
+# ---------------------------------------------------------------------------
+# The vectorised path must not be a second implementation
+# ---------------------------------------------------------------------------
+class TestRunSeriesMatchesStep:
+    """run_series exists only for speed. If it ever disagrees with step(),
+    the speed is worthless, so this is the test that keeps it honest.
+
+    It is a genuine risk: run_series hoists the path-independent drivers out
+    of the hourly loop, which is exactly the kind of change that quietly
+    alters behaviour at a boundary -- the decline clock, the k1 switch at
+    M = 1, or the carbon floor at zero.
+    """
+
+    @staticmethod
+    def drivers(n=24, hours=2000, seed=11):
+        rng = np.random.default_rng(seed)
+        t = (12 + 10 * np.sin(np.arange(hours) * 2 * np.pi / 8760)
+             + rng.normal(0, 4, (n, hours)))
+        rh = np.clip(65 + 35 * rng.random((n, hours)), 1.0, 100.0)
+        wet = rng.random((n, hours)) < 0.3
+        poa = rng.random((n, hours)) * 800
+        return t, rh, wet, poa
+
+    def test_mould_index_is_identical(self):
+        t, rh, _, _ = self.drivers()
+        a = MouldIndex(t.shape[0])
+        for h in range(t.shape[1]):
+            a.step(t[:, h], rh[:, h])
+        b = MouldIndex(t.shape[0])
+        b.run_series(t, rh)
+        assert np.array_equal(a.M, b.M)
+        assert np.array_equal(a.peak, b.peak)
+
+    def test_mould_matches_across_sensitivity_classes(self):
+        t, rh, _, _ = self.drivers(hours=1200)
+        for cls in SENSITIVITY:
+            for dec in DECLINE:
+                a = MouldIndex(t.shape[0], sensitivity=cls, decline=dec)
+                for h in range(t.shape[1]):
+                    a.step(t[:, h], rh[:, h])
+                b = MouldIndex(t.shape[0], sensitivity=cls, decline=dec)
+                b.run_series(t, rh)
+                assert np.array_equal(a.M, b.M), (cls, dec)
+
+    def test_mould_matches_through_a_decline_and_regrowth(self):
+        """Dry spell long enough to cross both decline band edges, then wet."""
+        n, hours = 4, 1000
+        t = np.full((n, hours), 21.0)
+        rh = np.full((n, hours), 98.0)
+        rh[:, 300:700] = 45.0          # 400 dry hours, past 6 h and 24 h
+        rh[:, 800:] = 45.0             # end mid-decline, so peak > final M
+        a = MouldIndex(n)
+        for h in range(hours):
+            a.step(t[:, h], rh[:, h])
+        b = MouldIndex(n)
+        b.run_series(t, rh)
+        assert a.M[0] > 0, "test case must grow"
+        assert a.peak[0] > a.M[0], "test case must end below its peak"
+        assert np.array_equal(a.M, b.M)
+        assert np.array_equal(a.peak, b.peak)
+
+    def test_moss_carbon_is_identical(self):
+        t, _, wet, poa = self.drivers()
+        a = MossIndex(t.shape[0])
+        for h in range(t.shape[1]):
+            a.step(wet[:, h], poa[:, h], t[:, h])
+        b = MossIndex(t.shape[0])
+        b.run_series(wet, poa, t)
+        assert np.array_equal(a.carbon, b.carbon)
+        assert a.hours == b.hours
+        assert np.array_equal(a.wet_productive, b.wet_productive)
+        assert np.array_equal(a.dry_bright, b.dry_bright)
+
+    def test_moss_matches_when_the_carbon_floor_bites(self):
+        """Hot, dark and wet: respiration exceeds photosynthesis, so the
+        balance is pinned at zero and the floor is doing real work."""
+        n, hours = 6, 600
+        wet = np.ones((n, hours), bool)
+        poa = np.zeros((n, hours))
+        t = np.full((n, hours), 28.0)
+        a = MossIndex(n)
+        for h in range(hours):
+            a.step(wet[:, h], poa[:, h], t[:, h])
+        b = MossIndex(n)
+        b.run_series(wet, poa, t)
+        assert a.carbon.max() == 0.0, "test case must hit the floor"
+        assert np.array_equal(a.carbon, b.carbon)
+
+    def test_run_series_rejects_one_dimensional_input(self):
+        with pytest.raises(ValueError, match="n_hours"):
+            MouldIndex(3).run_series(np.full(3, 20.0), np.full(3, 95.0))
+        with pytest.raises(ValueError, match="n_hours"):
+            MossIndex(3).run_series(np.ones(3, bool), np.full(3, 50.0), 12.0)

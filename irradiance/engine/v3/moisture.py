@@ -173,6 +173,11 @@ def time_of_wetness(rain_on_patch, poa, temp_c, rh_pct, wind_ms, svf, *,
         W = np.zeros(b - a, dtype=np.float32)
         run = np.zeros(b - a, dtype=np.int32)
         prev_wet = np.zeros(b - a, dtype=bool)
+        # The biology models need to know which hours carried a water film,
+        # and that is only known once the water balance has run. Recording it
+        # costs one bool per patch-hour (2 MB a chunk) and buys the whole
+        # biology step a vectorised path -- see the note below.
+        wet_series = np.zeros((b - a, n_h), dtype=bool) if want_bio else None
         for h in range(n_h):
             W = W + rain_on_patch[a:b, h]
             dry = np.minimum(W, E[:, h])
@@ -184,14 +189,26 @@ def time_of_wetness(rain_on_patch, poa, temp_c, rh_pct, wind_ms, svf, *,
             run = np.where(wet, run + 1, 0)
             longest[a:b] = np.maximum(longest[a:b], run)
             prev_wet = wet
-
             if want_bio:
-                ts = t_surf[:, h]
-                srh = BG.surface_rh(ts, temp_c[h], rh_pct[h], film_present=wet)
-                mould.step(ts, srh)
-                moss.step(wet, poa[a:b, h], ts)
-                srh_sum[a:b] += srh
-                overcool[a:b] += ts < temp_c[h]
+                wet_series[:, h] = wet
+
+        if want_bio:
+            # Everything biological happens here, over the whole chunk at
+            # once, rather than inside the hourly loop above.
+            #
+            # Stepping it hour by hour was correct but ten times slower: on a
+            # city surface a chunk is about 11 patches, so each hourly call
+            # spent nearly all its time in numpy call overhead instead of
+            # arithmetic -- 1.7 billion calls for one city run, which is
+            # three hours of doing almost nothing. The results are identical
+            # either way and tests/test_biogrowth.py asserts that.
+            srh = BG.surface_rh(t_surf, temp_c[None, :], rh_pct[None, :],
+                                film_present=wet_series)
+            mould.run_series(t_surf, srh)
+            moss.run_series(wet_series, poa[a:b], t_surf)
+            srh_sum[a:b] = srh.sum(axis=1)
+            overcool[a:b] = (t_surf < temp_c[None, :]).sum(axis=1)
+            del srh, wet_series
 
         if want_bio:
             mould_i[a:b] = mould.M

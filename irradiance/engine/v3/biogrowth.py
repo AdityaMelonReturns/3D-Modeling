@@ -180,6 +180,48 @@ class MouldIndex:
         return self.M
 
 
+    def run_series(self, temp_c, rh_pct, dt_h=1.0):
+        """Advance over a whole (n_patches, n_hours) block at once.
+
+        Numerically identical to calling step() hour by hour -- there is a
+        test that asserts exactly that -- but an order of magnitude faster on
+        the shapes this is actually used with.
+
+        The reason: on a city surface n_patches is about 11, so an hourly
+        step() spends almost all of its time in numpy call overhead rather
+        than arithmetic. Every driver that does NOT depend on the
+        accumulating index is hoisted out of the loop and computed once over
+        the whole block, leaving only the genuinely recursive part -- k1 and
+        k2, which read M, and the decline clock -- inside it. That takes the
+        loop from about 30 numpy calls an hour to 8.
+        """
+        p = self.p
+        t = np.asarray(temp_c, float)
+        rh = np.asarray(rh_pct, float)
+        if t.ndim != 2:
+            raise ValueError("run_series expects (n_patches, n_hours) arrays")
+
+        # hoisted: none of these read M
+        favourable = ((rh >= np.maximum(critical_rh(t), p["rh_min"]))
+                      & (t > 0.0) & (t < 50.0))
+        m_max = mould_max(rh, t, p["A"], p["B"], p["C"], p["rh_min"])
+        grow = self.growth_per_hour(t, rh)
+        del t, rh
+
+        for h in range(favourable.shape[1]):
+            fav = favourable[:, h]
+            k1 = np.where(self.M < 1.0, p["k11"], p["k12"])
+            k2 = np.maximum(1.0 - np.exp(2.3 * (self.M - m_max[:, h])), 0.0)
+            self._dry_h = np.where(fav, 0.0, self._dry_h + dt_h)
+            decl = np.where(self._dry_h <= DECL_HOLD_START_H, DECL_FAST,
+                            np.where(self._dry_h <= DECL_HOLD_END_H, 0.0, DECL_SLOW))
+            self.M = np.clip(
+                self.M + np.where(fav, k1 * k2 * grow[:, h],
+                                  self.c_mat * decl) * dt_h, 0.0, 6.0)
+            self.peak = np.maximum(self.peak, self.M)
+        return self.M
+
+
 def mould_band(index):
     m = np.asarray(index, float)
     out = np.full(m.shape, MOULD_BANDS[-1][1], dtype=object)
@@ -380,6 +422,36 @@ class MossIndex:
         self.wet_productive += np.where(wet & (net > 0), dt_h, 0.0)
         self.dry_bright += np.where(~wet & (par > PAR_HALF), dt_h, 0.0)
         self.hours += dt_h
+        return self.index
+
+    def run_series(self, wet, poa_w_m2, temp_c, dt_h=1.0):
+        """Advance over a whole (n_patches, n_hours) block at once.
+
+        Same bargain as MouldIndex.run_series, and the same guarantee: a test
+        asserts it matches step() hour by hour. Only the carbon accumulator is
+        recursive here, because of its floor at zero -- a long desiccated
+        spell must not be able to drive the balance negative and then be
+        repaid by the next wet week. Everything else is computed over the
+        whole block, which leaves two numpy calls an hour.
+        """
+        wet = np.asarray(wet, bool)
+        if wet.ndim != 2:
+            raise ValueError("run_series expects (n_patches, n_hours) arrays")
+        par = np.asarray(poa_w_m2, float) * PAR_PER_W
+        lr = light_response(par)
+        f_t = _temp_response(temp_c)
+        resp = RESP_20 * Q10 ** ((np.asarray(temp_c, float) - 20.0) / 10.0)
+
+        net = lr * f_t - resp * f_t                 # hydrated: photosynthesis
+        delta = np.where(wet, net, -PHOTOINHIB * lr)  # desiccated: photoinhibition
+
+        self.wet_productive += (wet & (net > 0)).sum(axis=1) * dt_h
+        self.dry_bright += ((~wet) & (par > PAR_HALF)).sum(axis=1) * dt_h
+        del par, lr, f_t, resp, net
+
+        for h in range(delta.shape[1]):
+            self.carbon = np.maximum(self.carbon + delta[:, h] * dt_h, 0.0)
+        self.hours += delta.shape[1] * dt_h
         return self.index
 
     @property
