@@ -99,6 +99,31 @@ Then open **http://127.0.0.1:8777/index.html** in Chrome.
 
 ---
 
+## The other 3D page: five houses, one year of weather
+
+There is a second, much smaller 3D page that needs **no scene data and no
+two-hour solve** — a good one to look at first. It is the write-up of the
+five-house comparison (one building, five sets of surroundings), and it runs
+off a 14 KB JSON file that is produced in about eight minutes:
+
+```bash
+cd engine/v3 && python run_scenarios.py     # ~8 min, writes the JSON
+cd ../..      && python -m http.server 8778 # serve the irradiance folder
+```
+
+Then open **http://127.0.0.1:8778/research_desk/sun-rain-five-houses.html**.
+
+Drag to orbit, scroll to zoom. The buttons switch between the five houses;
+**Colour** cycles the surfaces through wetness, sunlight, moss rate and mould
+index; **June / March / December** swaps the sun to that date's real path for
+47.5°N, and the shadows follow it.
+
+Everything coloured on that page is a solved number, not an illustration — the
+roof pitch is taken from the same eave depth the solver used, so scenario C's
+deeper overhang really is the shallower roof you see.
+
+---
+
 ## What you are looking at
 
 Five layers, switched with the buttons or keys **1–5**:
