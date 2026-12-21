@@ -137,7 +137,23 @@ latitude, one house shape.</p>
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 
-const DATA_URL = '../engine/results/scenarios/scenario_scene.json';
+// Two places the solved data can live: beside this page (when it is published
+// as a standalone bundle) or back in the results tree (when it is served from
+// the repo). Try both so one file works in either place.
+const DATA_URLS = ['scenario_scene.json',
+                   '../engine/results/scenarios/scenario_scene.json'];
+
+async function loadData() {
+  const tried = [];
+  for (const u of DATA_URLS) {
+    try {
+      const r = await fetch(u);
+      if (r.ok) return await r.json();
+      tried.push(`${u} -> ${r.status}`);
+    } catch (e) { tried.push(`${u} -> ${e.message}`); }
+  }
+  throw new Error(tried.join('; '));
+}
 const COL = ['var(--top)','var(--hi)','var(--teal)','var(--md)','var(--lo)'];
 
 // Colour ramps for the surface layers. Wetness runs green (dries) to red
@@ -417,7 +433,7 @@ function select(i) {
 
 /* ---------- boot ---------- */
 async function boot() {
-  DOC = await (await fetch(DATA_URL)).json();
+  DOC = await loadData();
   scenes = DOC.scenarios;
 
   const stage = document.getElementById('stage');
@@ -519,7 +535,7 @@ function tick(now) {
 boot().catch(e => {
   document.getElementById('stage').innerHTML =
     `<div style="padding:24px;font-size:14px;color:#888">Could not load the
-     simulation data.<br><code>${DATA_URL}</code><br>${e}</div>`;
+     simulation data.<br>${e}</div>`;
 });
 </script>
 </body></html>
