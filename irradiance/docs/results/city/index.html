@@ -1,0 +1,399 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Cedar River R1 — Irradiance</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#0d0f12; color:#e8eaed; overflow:hidden;
+         font:13px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  #c { position:fixed; inset:0; display:block; cursor:grab; }
+  #c:active { cursor:grabbing; }
+  .panel { position:fixed; background:rgba(16,19,23,.92); border:1px solid #2a2f37;
+           border-radius:10px; padding:12px 14px; backdrop-filter:blur(8px); }
+  #hud { top:14px; left:14px; max-width:356px; }
+  #hud h1 { margin:0 0 4px; font-size:15px; font-weight:650; letter-spacing:.2px; }
+  #hud .sub { color:#9aa3ad; font-size:11.5px; margin-bottom:10px; }
+  .btn { display:inline-block; padding:6px 11px; margin:0 6px 6px 0; border-radius:7px;
+         border:1px solid #39404a; background:#1b2027; color:#cfd6de; cursor:pointer;
+         font-size:12px; font-weight:600; font-family:inherit; }
+  .btn:hover { border-color:#56606d; }
+  .btn.on { background:#dd6b20; border-color:#dd6b20; color:#fff; }
+  .btn.sm { padding:4px 9px; font-size:11px; font-weight:600; }
+  #legend { bottom:14px; left:14px; width:290px; }
+  #bar { height:13px; border-radius:3px; margin:7px 0 5px; }
+  .ends { display:flex; justify-content:space-between; color:#9aa3ad; font-size:11px;
+          font-variant-numeric:tabular-nums; }
+  #stats { bottom:14px; right:14px; font-size:11.5px; color:#9aa3ad; text-align:right; }
+  #stats b { color:#e8eaed; font-size:13px; }
+  #pick { top:14px; right:14px; width:288px; display:none; max-height:calc(100vh - 28px);
+          overflow:auto; }
+  #pick .addr { font-weight:650; margin-bottom:7px; }
+  #pick .grp { color:#6b7684; font-size:10.5px; letter-spacing:.6px;
+               text-transform:uppercase; margin:9px 0 2px; }
+  #pick .row { display:flex; justify-content:space-between; gap:10px; padding:3px 0;
+               border-top:1px solid #23282f; }
+  #pick .row span:first-child { color:#8b94a0; }
+  #pick .row span:last-child { color:#fff; font-weight:600; font-variant-numeric:tabular-nums; }
+  #load { position:fixed; inset:0; display:grid; place-items:center;
+          background:#0d0f12; font-size:14px; color:#9aa3ad; z-index:9; text-align:center; }
+  kbd { background:#23282f; border:1px solid #39404a; border-radius:4px;
+        padding:1px 5px; font-size:11px; }
+  .hint { color:#8b94a0; font-size:11.5px; line-height:1.6; }
+  .hint b { color:#cfd6de; font-weight:600; }
+  .warn { color:#e8a33d; }
+</style>
+
+<canvas id="c"></canvas>
+<div id="load">loading scene…</div>
+
+<div id="hud" class="panel">
+  <h1>Cedar River R1</h1>
+  <div class="sub">766 buildings · measured LoD2 roofs from 3DEP lidar<br>
+    solved per 2.5 m patch · 6,564 lidar trees as occluders</div>
+  <div id="layerBtns"></div>
+  <div style="margin-top:4px">
+    <button class="btn sm on" id="bTrees">Trees</button><button class="btn sm on" id="bTerr">Terrain</button><button class="btn sm on" id="bWalls">Walls</button>
+  </div>
+  <div class="hint" style="margin-top:8px">
+    <b>Double-click anything to fly to it</b> — that moves the pivot, so you can
+    then orbit and zoom around that house.<br>
+    Scroll zooms toward the cursor · right-drag pans<br>
+    Single click a roof for its numbers · <kbd>F</kbd> fit all · <kbd>R</kbd> reset
+  </div>
+</div>
+
+<div id="legend" class="panel">
+  <div id="lgTitle" style="font-weight:600">Annual sunlight</div>
+  <div id="bar"></div>
+  <div class="ends"><span id="lgLo"></span><span id="lgHi"></span></div>
+  <div class="sub" id="lgNote" style="margin:6px 0 0"></div>
+  <div class="sub" id="lgGrey" style="margin:4px 0 0; color:#6b7684"></div>
+</div>
+
+<div id="pick" class="panel"></div>
+<div id="stats" class="panel"></div>
+
+<script type="importmap">{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const TAG = 'R1';
+
+/* The geometry is one 38 MB download, done once. Each layer is a uint16 per
+   roof face in a single .bin, so switching what the roofs show is a repaint of
+   an existing buffer, not another scene load. */
+const renderer = new THREE.WebGLRenderer({canvas:document.getElementById('c'), antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;          // 1.7M faces: render the map once
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d0f12);
+
+const camera = new THREE.PerspectiveCamera(48, innerWidth/innerHeight, 0.5, 20000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.07;
+controls.maxPolarAngle = Math.PI * 0.497;
+// The three things that make the scene navigable rather than one fixed pivot:
+controls.zoomToCursor = true;          // scroll goes where the mouse points
+controls.screenSpacePanning = true;    // right-drag slides across the map
+controls.minDistance = 3;              // get right down onto a roof
+controls.zoomSpeed = 1.15;
+
+scene.add(new THREE.HemisphereLight(0xbcd6ff, 0x2b2722, 1.35));
+const sun = new THREE.DirectionalLight(0xfff3e0, 2.0);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0008;
+scene.add(sun); scene.add(sun.target);
+const fill = new THREE.DirectionalLight(0x9ab4d8, 0.35);
+fill.position.set(600, 400, -500); scene.add(fill);
+
+const vis = {trees:true, terrain:true, walls:true};
+let root = null, roofs = null, home = null;
+let manifest = null, layerBuf = null, ramps = {}, active = null;
+let surfaces = null;
+const raycaster = new THREE.Raycaster(), mouse = new THREE.Vector2();
+
+/* trimesh writes COLOR_0 as sRGB bytes and three treats COLOR_0 as linear, so
+   everything the exporter wrote needs converting once; the ramps we apply in
+   here are authored in sRGB too and go through the same curve. */
+const LUT = new Float32Array(256);
+for (let i = 0; i < 256; i++) {
+  const c = i / 255;
+  LUT[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+function srgbToLinear(geo) {
+  const a = geo.getAttribute('color');
+  if (!a || a.userData?.linear) return;
+  const n = a.count, src = a.array, st = a.itemSize;
+  const byte = src instanceof Uint8Array || src instanceof Uint8ClampedArray;
+  const out = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++)
+    for (let k = 0; k < 3; k++) {
+      const v = src[i * st + k];
+      out[i*3+k] = byte ? LUT[v] : (v <= 0.04045 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4));
+    }
+  const attr = new THREE.BufferAttribute(out, 3);
+  attr.userData = {linear:true};
+  geo.setAttribute('color', attr);
+}
+
+/* A ramp arrives as hex stops sampled straight off the matplotlib colormap, so
+   the browser and the PNG agree stop for stop. Expanded once into linear RGB. */
+function buildRamp(hexes) {
+  const n = hexes.length, out = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const h = parseInt(hexes[i].slice(1), 16);
+    out[i*3]   = LUT[(h >> 16) & 255];
+    out[i*3+1] = LUT[(h >> 8) & 255];
+    out[i*3+2] = LUT[h & 255];
+  }
+  return out;
+}
+
+const GREY = [LUT[115], LUT[115], LUT[120]];   // no valid patch on this face
+
+function paint(id) {
+  const L = manifest.layers.find(l => l.id === id);
+  if (!L || !roofs) return;
+  active = id;
+  const q = new Uint16Array(layerBuf, L.offset, L.count);
+  const ramp = ramps[id] || (ramps[id] = buildRamp(L.ramp));
+  const stops = L.ramp.length - 1;
+  const col = roofs.geometry.getAttribute('color');
+  const arr = col.array;
+
+  // the roof mesh is exported unmerged, so face i owns vertices 3i..3i+2 and
+  // every face keeps its own colour right up to the ridge line
+  for (let f = 0; f < L.count; f++) {
+    let r, g, b;
+    if (q[f] === manifest.nodata) { r = GREY[0]; g = GREY[1]; b = GREY[2]; }
+    else {
+      const t = (q[f] / 65534) * stops;
+      const i0 = Math.min(Math.floor(t), stops - 1), u = t - i0;
+      const a = i0 * 3, c = a + 3;
+      r = ramp[a]   + (ramp[c]   - ramp[a])   * u;
+      g = ramp[a+1] + (ramp[c+1] - ramp[a+1]) * u;
+      b = ramp[a+2] + (ramp[c+2] - ramp[a+2]) * u;
+    }
+    for (let k = 0; k < 3; k++) {
+      const v = (f * 3 + k) * 3;
+      arr[v] = r; arr[v+1] = g; arr[v+2] = b;
+    }
+  }
+  col.needsUpdate = true;
+  renderer.shadowMap.needsUpdate = true;
+
+  const fmt = x => Math.abs(x) >= 1000 ? Math.round(x).toLocaleString()
+                 : (Math.abs(x) < 10 ? x.toFixed(2) : Math.round(x).toString());
+  document.getElementById('lgTitle').textContent = L.label;
+  document.getElementById('bar').style.background =
+    `linear-gradient(90deg, ${L.ramp.join(',')})`;
+  document.getElementById('lgLo').textContent = `${fmt(L.lo)} ${L.unit}`;
+  document.getElementById('lgHi').textContent = fmt(L.hi);
+  document.getElementById('lgNote').textContent = L.note;
+  document.getElementById('lgGrey').textContent = L.nodata
+    ? `grey: ${L.nodata.toLocaleString()} faces with no valid patch (buried in overlapping LoD2 solids)`
+    : '';
+  for (const l of manifest.layers)
+    document.getElementById('b_' + l.id).className = 'btn' + (l.id === id ? ' on' : '');
+}
+
+async function boot() {
+  const el = document.getElementById('load');
+  el.textContent = 'loading scene — 38 MB…';
+  const [gltf, man, bin, roofsJson] = await Promise.all([
+    new GLTFLoader().loadAsync(`${TAG}_scene.glb`),
+    fetch(`${TAG}_layers.json`).then(r => r.json()),
+    fetch(`${TAG}_layers.bin`).then(r => r.arrayBuffer()),
+    fetch(`${TAG}_roofs.json`).then(r => r.ok ? r.json() : null).catch(() => null),
+  ]);
+  manifest = man; layerBuf = bin; surfaces = roofsJson;
+
+  root = gltf.scene;
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    // the exported GLB has POSITION + COLOR_0 but no NORMAL, so a lit material
+    // has nothing to shade with and renders black
+    if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+    srgbToLinear(o.geometry);
+    o.material = new THREE.MeshStandardMaterial({
+      vertexColors:true, roughness:0.88, metalness:0,
+      // flat shading keeps each roof plane and each facet crisp; smoothing
+      // across a ridge is what made the old render look like melted wax
+      flatShading:true,
+      side: o.name === 'trees' ? THREE.DoubleSide : THREE.FrontSide});
+    o.castShadow = o.name !== 'terrain';
+    o.receiveShadow = true;
+    if (o.name === 'roofs') roofs = o;
+  });
+  scene.add(root);
+  setupScene(root);
+
+  const host = document.getElementById('layerBtns');
+  for (const l of manifest.layers) {
+    const b = document.createElement('button');
+    b.className = 'btn'; b.id = 'b_' + l.id; b.textContent = l.label;
+    b.onclick = () => paint(l.id);
+    host.appendChild(b);
+  }
+  paint(manifest.layers[0].id);
+  applyVis();
+  el.style.display = 'none';
+  renderer.shadowMap.needsUpdate = true;
+}
+
+function setupScene(r0) {
+  const box = new THREE.Box3().setFromObject(r0);
+  const c = box.getCenter(new THREE.Vector3());
+  const s = box.getSize(new THREE.Vector3());
+  const r = Math.max(s.x, s.z) * 0.62;
+  home = {pos:new THREE.Vector3(c.x - r*0.75, c.y + r*0.80, c.z + r*1.05), tgt:c.clone()};
+  fitAll();
+  controls.maxDistance = r * 5;
+  scene.fog = new THREE.Fog(0x0d0f12, r * 2.4, r * 6.4);
+  sun.position.set(c.x - r*0.7, c.y + r*1.5, c.z + r*0.6);
+  sun.target.position.copy(c);
+  Object.assign(sun.shadow.camera,
+    {left:-r*1.1, right:r*1.1, top:r*1.1, bottom:-r*1.1, near:1, far:r*6});
+  sun.shadow.camera.updateProjectionMatrix();
+  const nf = roofs ? roofs.geometry.getAttribute('position').count / 3 : 0;
+  document.getElementById('stats').innerHTML =
+    `<b>766</b> buildings · <b>${nf.toLocaleString()}</b> roof faces<br>` +
+    `<b>33,485</b> valid patches of 2.5 m · <b>6,564</b> trees`;
+}
+
+function applyVis() {
+  if (!root) return;
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    if (o.name === 'trees')   o.visible = vis.trees;
+    if (o.name === 'terrain') o.visible = vis.terrain;
+    if (o.name === 'walls')   o.visible = vis.walls;
+  });
+  renderer.shadowMap.needsUpdate = true;
+}
+
+/* ---------- navigation ---------- */
+let fly = null;
+function flyTo(point, dist) {
+  const dir = camera.position.clone().sub(controls.target).normalize();
+  const d = dist ?? Math.min(camera.position.distanceTo(controls.target), 110);
+  fly = {t0:performance.now(),
+         p0:camera.position.clone(), g0:controls.target.clone(),
+         p1:point.clone().add(dir.multiplyScalar(Math.max(d, controls.minDistance*2))),
+         g1:point.clone()};
+}
+function stepFly() {
+  if (!fly) return;
+  const u = Math.min((performance.now() - fly.t0) / 620, 1);
+  const e = u < 0.5 ? 4*u*u*u : 1 - Math.pow(-2*u + 2, 3) / 2;   // easeInOutCubic
+  camera.position.lerpVectors(fly.p0, fly.p1, e);
+  controls.target.lerpVectors(fly.g0, fly.g1, e);
+  if (u >= 1) fly = null;
+}
+function fitAll() {
+  if (!home) return;
+  fly = null;
+  camera.position.copy(home.pos); controls.target.copy(home.tgt); controls.update();
+}
+
+document.getElementById('bTrees').onclick = e => {
+  vis.trees = !vis.trees; e.target.className = 'btn sm' + (vis.trees ? ' on' : ''); applyVis(); };
+document.getElementById('bTerr').onclick = e => {
+  vis.terrain = !vis.terrain; e.target.className = 'btn sm' + (vis.terrain ? ' on' : ''); applyVis(); };
+document.getElementById('bWalls').onclick = e => {
+  vis.walls = !vis.walls; e.target.className = 'btn sm' + (vis.walls ? ' on' : ''); applyVis(); };
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'r' || k === 'f') fitAll();
+  if (manifest && k >= '1' && k <= String(manifest.layers.length))
+    paint(manifest.layers[+k - 1].id);
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+function hitAt(ev) {
+  if (!root) return null;
+  mouse.set((ev.clientX/innerWidth)*2 - 1, -(ev.clientY/innerHeight)*2 + 1);
+  raycaster.setFromCamera(mouse, camera);
+  return raycaster.intersectObject(root, true)[0] || null;
+}
+
+// double-click moves the pivot: this is what lets you reach every house
+renderer.domElement.addEventListener('dblclick', ev => {
+  const hit = hitAt(ev);
+  if (hit) flyTo(hit.point);
+});
+
+const row = (k, v) => `<div class="row"><span>${k}</span><span>${v}</span></div>`;
+const grp = t => `<div class="grp">${t}</div>`;
+const num = x => Math.round(x).toLocaleString();
+
+let down = null;
+renderer.domElement.addEventListener('pointerdown', e => down = {x:e.clientX, y:e.clientY});
+renderer.domElement.addEventListener('pointerup', ev => {
+  if (!down || Math.hypot(ev.clientX-down.x, ev.clientY-down.y) > 4) return;  // a drag
+  if (!surfaces) return;
+  const box = document.getElementById('pick');
+  const hit = hitAt(ev);
+  if (!hit || hit.object.name === 'terrain' || hit.object.name === 'trees') {
+    box.style.display='none'; return;
+  }
+  // viewer frame -> ENU, then nearest solved roof plane
+  const p = hit.point, x = p.x, y = -p.z, z = p.y;
+  let best = null, bd = 1e9;
+  for (const s of surfaces) {
+    const d = (s.x-x)**2 + (s.y-y)**2 + (s.z-z)**2;
+    if (d < bd) { bd = d; best = s; }
+  }
+  if (!best || bd > 400) { box.style.display='none'; return; }
+  box.style.display = 'block';
+  box.innerHTML =
+    `<div class="addr">${best.a || 'building ' + best.b}</div>` +
+    row('roof plane', `${best.az.toFixed(0)}° @ ${best.ti.toFixed(0)}°`) +
+    row('area', `${num(best.ar)} m²`) +
+    grp('measured') +
+    row('sunlight', `${num(best.kw)} kWh/m²/yr`) +
+    row('shading loss', `${best.sl.toFixed(0)}%`) +
+    row('driving rain', `${num(best.rn)} l/m²/yr`) +
+    row('time of wetness', `${num(best.hw)} h/yr`) +
+    row('longest wet spell', `${num(best.sp)} h`) +
+    grp('risk') +
+    row('moss &amp; algae', `${best.mb} (${best.mi.toFixed(2)})`) +
+    row('coating exposure', best.cb) +
+    grp('potential') +
+    row('PV rating', `${best.pb} · ${best.pk.toFixed(1)} kWp`) +
+    row('PV yield', `${num(best.py)} kWh/yr`) +
+    row('roof run-off', `${num(best.ro)} l/yr`) +
+    row('after first flush', `${num(best.hv)} l/yr`) +
+    row('UV dose', `${best.uv.toFixed(0)} kWh/m²/yr`) +
+    (best.vf < 0.999
+      ? `<div class="sub warn" style="margin-top:7px">${Math.round((1-best.vf)*100)}% of this
+         plane is buried inside an overlapping LoD2 solid and was excluded</div>` : '') +
+    `<div class="sub" style="margin-top:7px;color:#6b7684">double-click to fly here</div>`;
+});
+
+(function tick(){
+  requestAnimationFrame(tick);
+  stepFly();
+  controls.update();
+  renderer.render(scene, camera);
+})();
+boot().catch(e => {
+  document.getElementById('load').innerHTML =
+    `could not load the scene<br><span style="font-size:12px">${e}</span>`;
+});
+</script>
