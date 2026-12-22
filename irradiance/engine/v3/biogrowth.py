@@ -470,11 +470,24 @@ class MossIndex:
 
     def years_to(self, level=ESTABLISHED):
         """Years to reach a given cover. inf where nothing accumulates."""
-        c = self.carbon_per_year
-        out = np.full(np.shape(c), np.inf, float)
-        ok = c > 0
-        out[ok] = -self.full * np.log(1.0 - level) / c[ok]
-        return out
+        return years_to_cover(self.carbon_per_year, level, self.full)
+
+
+def years_to_cover(carbon_per_year, level=ESTABLISHED, full=MOSS_FULL):
+    """Years to reach `level` cover at a steady carbon rate; inf at or below 0.
+
+    Kept as a free function so that code aggregating a surface from its patches
+    can average the *rate* and then convert once, rather than averaging years.
+    Years is a reciprocal of the rate, so the two orders disagree -- and badly,
+    because a single dead patch sends its year count to infinity and takes the
+    surface mean with it. Averaging the rate is also the physically meaningful
+    one: carbon per year is extensive and adds, years to cover does not.
+    """
+    c = np.asarray(carbon_per_year, float)
+    out = np.full(c.shape, np.inf, float)
+    ok = c > 0
+    out[ok] = -full * np.log(1.0 - level) / c[ok]
+    return out if out.ndim else float(out)
 
 
 def moss_band(index):

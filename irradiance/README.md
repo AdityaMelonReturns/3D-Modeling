@@ -263,7 +263,7 @@ E = Δ/(Δ+γ)·Rn/λ + γ/(Δ+γ)·[6.43(1+0.536u)·VPD/λ]/24        (Penman)
 | `research_desk/` | public write-ups: the five-house 3D simulation, *Is that tree too close?* |
 | `city/` | Cedar River adapter: `rf_scene` (load + orient + plane-cluster), `rf_faces` (values onto triangles), `rf_solve` (Embree), `rf_derive` (corrected means + every index), `rf_glb` (scene + layer export), `viewer_index.html` |
 | `runpod/` | GPU runbook — only needed for photogrammetry |
-| `tests/` | 272 tests; no network or scene data needed |
+| `tests/` | 283 tests; no network or scene data needed |
 | `docs/` | [`PHYSICS.md`](docs/PHYSICS.md) — every formula, constant and angle convention; the House 1 write-up; `results/house/` + `results/city/` |
 
 ---
@@ -272,7 +272,7 @@ E = Δ/(Δ+γ)·Rn/λ + γ/(Δ+γ)·[6.43(1+0.536u)·VPD/λ]/24        (Penman)
 
 ```bash
 pip install -r requirements.txt
-python -m pytest          # 272 tests, ~40 s
+python -m pytest          # 283 tests, ~40 s
 
 # one house, from a scene definition — ~30 s, CPU
 cd engine/v3 && python run_v3.py --spec scene_house1.json --tag house1 --patch 0.3

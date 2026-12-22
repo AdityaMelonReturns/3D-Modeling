@@ -60,8 +60,8 @@ def solve(spec, patch, wx):
             mould_index=float(np.average(mo["mould_index"], weights=w)),
             mould_peak=float(np.average(mo["mould_peak"], weights=w)),
             moss_carbon_yr=float(np.average(mo["moss_carbon_yr"], weights=w)),
-            moss_years_est=float(np.average(
-                np.clip(mo["moss_years_est"], 0, 999), weights=w)),
+            moss_years_est=float(biogrowth.years_to_cover(
+                np.average(mo["moss_carbon_yr"], weights=w))),
             moss_productive_h=float(np.average(mo["moss_productive_h"], weights=w)),
             surface_rh_mean=float(np.average(mo["surface_rh_mean"], weights=w)),
             overcool_h=float(np.average(mo["overcool_h"], weights=w)),
@@ -113,14 +113,16 @@ def summarise_scenarios(surf):
             svf=_wmean(env, "svf_mean"),
             mould=_wmean(env, "mould_peak"),
             moss=_wmean(env, "moss_carbon_yr"),
-            moss_years=_wmean(env, "moss_years_est"),
+            moss_years=float(biogrowth.years_to_cover(
+                _wmean(env, "moss_carbon_yr"))),
             overcool_h=_wmean(env, "overcool_h"),
             roof_sun=_wmean(g[g["kind"] == "roof"], "kwh_m2_mean"),
             roof_wet=_wmean(g[g["kind"] == "roof"], "hours_wet_mean"),
             north_sun=_wmean(n, "kwh_m2_mean"), south_sun=_wmean(s, "kwh_m2_mean"),
             north_wet=_wmean(n, "hours_wet_mean"), south_wet=_wmean(s, "hours_wet_mean"),
             north_moss=_wmean(n, "moss_carbon_yr"), south_moss=_wmean(s, "moss_carbon_yr"),
-            north_moss_yr=_wmean(n, "moss_years_est"), south_moss_yr=_wmean(s, "moss_years_est"),
+            north_moss_yr=float(biogrowth.years_to_cover(_wmean(n, "moss_carbon_yr"))),
+            south_moss_yr=float(biogrowth.years_to_cover(_wmean(s, "moss_carbon_yr"))),
             north_mould=_wmean(n, "mould_peak"), south_mould=_wmean(s, "mould_peak"),
         ))
     return pd.DataFrame(out).set_index("scenario")

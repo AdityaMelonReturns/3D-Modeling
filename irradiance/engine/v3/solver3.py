@@ -32,6 +32,7 @@ _V2 = Path(__file__).resolve().parents[1] / "v1_v2"
 if str(_V2) not in sys.path:
     sys.path.insert(0, str(_V2))
 
+import biogrowth                                  # noqa: E402
 from raytrace import occlude                      # noqa: E402
 from skymodel import sky_radiance, tregenza_patches  # noqa: E402
 
@@ -280,11 +281,14 @@ def summarise(r, moist=None) -> dict:
         )
         # biology fields only exist when time_of_wetness ran with biology=True
         if "mould_peak" in moist:
+            # years-to-cover is derived from the area-weighted carbon rate, not
+            # averaged over the patches' own year counts: see years_to_cover.
+            moss_c = float(np.average(moist["moss_carbon_yr"], weights=w))
             row.update(
                 mould_peak=round(float(np.average(moist["mould_peak"], weights=w)), 2),
                 mould_max=round(float(moist["mould_peak"].max()), 2),
-                moss_carbon_yr=round(float(np.average(moist["moss_carbon_yr"], weights=w))),
-                moss_years_est=round(float(np.median(moist["moss_years_est"])), 1),
+                moss_carbon_yr=round(moss_c),
+                moss_years_est=round(biogrowth.years_to_cover(moss_c), 1),
                 surface_rh_mean=round(float(np.average(moist["surface_rh_mean"], weights=w)), 1),
                 overcool_h=round(float(np.average(moist["overcool_h"], weights=w))),
             )

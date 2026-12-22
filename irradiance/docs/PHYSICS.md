@@ -449,6 +449,19 @@ pretending otherwise would be the dishonest move. It is set so a surface in
 continuous net gain reaches established cover in about three years, which is
 the order the roofing trade quotes locally.
 
+#### Aggregating a surface from its patches
+
+Carbon per year is a rate; years-to-cover is its reciprocal. A surface mean
+must therefore average the **rate** over its patches and convert once, never
+average the patches' own year counts. The difference is not cosmetic: a patch
+with no net gain has an infinite year count, so one dead patch among a hundred
+live ones sends the averaged years to infinity while the averaged rate stays
+comfortably positive — two columns on the same row saying opposite things.
+`biogrowth.years_to_cover` is the single conversion, and `solver3.summarise`
+and `run_scenarios` both call it on the area-weighted rate. A surface still
+reports infinity when its *rate* is zero, which is the honest reading: nothing
+is accumulating there at all.
+
 Everything the model actually claims therefore lives in the **ratios** —
 which surface colonises faster, and by how much — because those depend only
 on the physiology above and not on this constant at all. `tests/test_biogrowth.py`

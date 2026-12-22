@@ -13,6 +13,7 @@ worth a failing test.
 import numpy as np
 import pytest
 
+from engine.v3 import biogrowth
 from engine.v3.biogrowth import (
     MouldIndex, MossIndex, critical_rh, mould_max, mould_band, moss_band,
     sky_temperature, surface_temperature, surface_rh, light_response,
@@ -475,3 +476,39 @@ class TestRunSeriesMatchesStep:
             MouldIndex(3).run_series(np.full(3, 20.0), np.full(3, 95.0))
         with pytest.raises(ValueError, match="n_hours"):
             MossIndex(3).run_series(np.ones(3, bool), np.full(3, 50.0), 12.0)
+
+
+# --- years to cover is a reciprocal, so it must not be averaged -------------
+
+def test_years_to_cover_matches_the_method():
+    m = biogrowth.MossIndex(3)
+    m.carbon = np.array([200.0, 400.0, 800.0])
+    m.hours = 8760.0
+    assert np.allclose(m.years_to(), biogrowth.years_to_cover(m.carbon_per_year))
+
+
+def test_years_to_cover_is_infinite_only_at_or_below_zero_rate():
+    y = biogrowth.years_to_cover(np.array([-1.0, 0.0, 1e-9, 500.0]))
+    assert np.isinf(y[0]) and np.isinf(y[1])
+    assert np.isfinite(y[2]) and np.isfinite(y[3])
+
+
+def test_a_single_dead_patch_does_not_make_the_surface_immortal():
+    """The bug this function exists to stop: one zero patch among many live
+    ones used to drag a surface's averaged year count to infinity, while its
+    averaged carbon rate stayed comfortably positive -- two columns on one row
+    saying opposite things. Converting after averaging cannot do that."""
+    rates = np.array([0.0] + [400.0] * 9)
+    per_patch_years = biogrowth.years_to_cover(rates)
+    assert np.isinf(per_patch_years.mean())
+    from_rate = biogrowth.years_to_cover(rates.mean())
+    assert np.isfinite(from_rate) and 4.0 < from_rate < 7.0
+
+
+def test_years_scale_inversely_with_the_rate():
+    assert biogrowth.years_to_cover(200.0) == pytest.approx(
+        2.0 * biogrowth.years_to_cover(400.0))
+
+
+def test_years_to_cover_accepts_a_plain_float():
+    assert isinstance(biogrowth.years_to_cover(400.0), float)
